@@ -70,6 +70,18 @@ pub async fn get_permission_level(
     Ok(level.as_str().to_string())
 }
 
+/// Tauri command: set the current global permission level ("level1"|"level2"|"level3").
+#[tauri::command]
+pub async fn set_permission_level(
+    permission_mgr: State<'_, PermissionManager>,
+    level: String,
+) -> Result<String, String> {
+    let parsed = PermissionLevel::from_str(&level)
+        .ok_or_else(|| format!("invalid permission level: {level}"))?;
+    permission_mgr.inner().set_level(parsed).await;
+    Ok(parsed.as_str().to_string())
+}
+
 /// Tauri command: request permission for an action. Returns a request ID if
 /// approval is needed, or an empty ID if already allowed.
 #[tauri::command]

@@ -5,10 +5,11 @@ export type PermissionLevel = 1 | 2 | 3;
 
 export interface PermissionRequest {
   id: string;
-  level: PermissionLevel;
-  command: string;
+  /** Rust sends "level1" | "level2" | "level3". */
+  level: string;
+  action: string;
   description: string;
-  timestamp: number;
+  payload?: Record<string, unknown>;
 }
 
 export interface PermissionResponse {
@@ -36,20 +37,49 @@ export interface SendMessageResponse {
   screen_observation: Record<string, unknown> | null;
 }
 
-/**
- * Get the current permission level from the Rust core.
- */
-export async function getPermissionLevel(): Promise<PermissionLevel> {
-  return invoke<PermissionLevel>("get_permission_level");
+function parseLevel(s: string): PermissionLevel {
+  if (s === "level2") return 2;
+  if (s === "level3") return 3;
+  return 1;
 }
 
 /**
- * Request permission for a level-3 action. Returns true if approved.
+ * Get the current permission level from the Rust core.
+ * Rust returns "level1" | "level2" | "level3"; mapped to 1 | 2 | 3 here.
+ */
+export async function getPermissionLevel(): Promise<PermissionLevel> {
+  const raw = await invoke<string>("get_permission_level");
+  return parseLevel(raw);
+}
+
+/**
+ * Set the current global permission level (1 | 2 | 3) in the Rust core.
+ */
+export async function setPermissionLevel(
+  level: PermissionLevel
+): Promise<PermissionLevel> {
+  const raw = await invoke<string>("set_permission_level", {
+    level: `level${level}`,
+  });
+  return parseLevel(raw);
+}
+
+/**
+ * Request permission for an action. Rust returns a PermissionRequestPayload;
+ * its `id` is empty when the action is already allowed at the current level.
  */
 export async function requestPermission(
-  request: PermissionRequest
-): Promise<boolean> {
-  return invoke<boolean>("request_permission", { request });
+  action: string,
+  description: string,
+  payload: Record<string, unknown>,
+  requiredLevel?: PermissionLevel
+): Promise<PermissionRequest> {
+  return invoke<PermissionRequest>("request_permission", {
+    action,
+    description,
+    payload,
+    requiredLevel: requiredLevel ? `level${requiredLevel}` : undefined,
+  });
 }
 
 /**
@@ -58,15 +88,36 @@ export async function requestPermission(
  */
 export async function respondToPermission(
   response: PermissionResponse
-): Promise<void> {
-  return invoke("respond_to_permission", { response });
+): Promise<boolean> {
+  return invoke<boolean>("respond_to_permission", {
+    requestId: response.requestId,
+    approved: response.approved,
+  });
+}
+
+interface CaptureScreenRustResponse {
+  success: boolean;
+  image_base64: string | null;
+  error: string | null;
 }
 
 /**
- * Capture the current screen via ScreenCast portal.
+ * Capture the current screen via the sidecar. Throws with the sidecar's
+ * error message when capture fails (e.g. sidecar not connected).
  */
 export async function captureScreen(): Promise<ScreenCaptureResult> {
-  return invoke<ScreenCaptureResult>("capture_screen");
+  const resp = await invoke<CaptureScreenRustResponse>("capture_screen", {
+    req: { quality: 80 },
+  });
+  if (!resp.success) {
+    throw new Error(resp.error ?? "Ekran görüntüsü alınamadı");
+  }
+  return {
+    imageBase64: resp.image_base64 ?? "",
+    width: 0,
+    height: 0,
+    timestamp: Date.now(),
+  };
 }
 
 /**
@@ -76,7 +127,14 @@ export async function captureScreen(): Promise<ScreenCaptureResult> {
 export async function sendMessage(
   message: string
 ): Promise<SendMessageResponse> {
-  return invoke<SendMessageResponse>("send_message", { message });
+  return invoke<SendMessageResponse>("send_message", { req: { message } });
+}
+
+interface ExecuteActionRustResponse {
+  success: boolean;
+  data: unknown;
+  error: string | null;
+  permission_request_id: string | null;
 }
 
 /**
@@ -86,7 +144,20 @@ export async function executeAction(
   actionType: string,
   payload: Record<string, unknown>
 ): Promise<ActionResult> {
-  return invoke<ActionResult>("execute_action", { actionType, payload });
+  const resp = await invoke<ExecuteActionRustResponse>("execute_action", {
+    req: { action: actionType, payload },
+  });
+  return {
+    success: resp.success,
+    output:
+      resp.data === null || resp.data === undefined
+        ? undefined
+        : typeof resp.data === "string"
+          ? resp.data
+          : JSON.stringify(resp.data),
+    error: resp.error ?? undefined,
+    timestamp: Date.now(),
+  };
 }
 
 /**

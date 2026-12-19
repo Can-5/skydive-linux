@@ -155,6 +155,11 @@ impl PermissionManager {
     pub async fn current_level(&self) -> PermissionLevel {
         *self.current_level.read().await
     }
+
+    /// Set the current global permission level (user-chosen in the UI).
+    pub async fn set_level(&self, level: PermissionLevel) {
+        *self.current_level.write().await = level;
+    }
 }
 
 impl Default for PermissionManager {
@@ -227,6 +232,20 @@ mod tests {
         // Consume the approved token.
         assert!(mgr.consume_approved(&id).await);
         assert!(!mgr.is_approved(&id).await); // consumed, one-time
+    }
+
+    #[tokio::test]
+    async fn set_level_changes_what_is_allowed() {
+        let mgr = PermissionManager::new();
+        // Level3 not allowed at default Level1.
+        assert!(!mgr.check(PermissionLevel::Level3).await.allowed);
+        // Raising the level allows it without approval.
+        mgr.set_level(PermissionLevel::Level3).await;
+        assert_eq!(mgr.current_level().await, PermissionLevel::Level3);
+        assert!(mgr.check(PermissionLevel::Level3).await.allowed);
+        // Lowering back to Level1 denies it again.
+        mgr.set_level(PermissionLevel::Level1).await;
+        assert!(!mgr.check(PermissionLevel::Level3).await.allowed);
     }
 
     #[tokio::test]

@@ -21,6 +21,7 @@ fn main() {
         .manage(IsolatedAgentState::new(None))
         .invoke_handler(tauri::generate_handler![
             get_permission_level,
+            set_permission_level,
             request_permission,
             respond_to_permission,
             capture_screen,

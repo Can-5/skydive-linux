@@ -146,9 +146,9 @@ export default function LiveActivityPanel() {
                 className="p-3 rounded bg-gray-800 border border-gray-700"
               >
                 <div className="text-xs font-bold text-yellow-400 mb-1">
-                  Seviye {req.level} — {req.description}
+                  Seviye {String(req.level).replace("level", "")} — {req.description}
                 </div>
-                <div className="text-xs text-gray-300 mb-2">{req.command}</div>
+                <div className="text-xs text-gray-300 mb-2">{req.action}</div>
                 <div className="flex gap-2">
                   <button
                     onClick={() => handleApprove(req.id)}
