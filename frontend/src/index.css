@@ -59,6 +59,12 @@ body {
   .eyebrow {
     @apply font-mono text-[10px] font-medium uppercase tracking-[0.24em] text-slate-500;
   }
+  .field-label {
+    @apply mb-1.5 block font-mono text-[10px] font-medium uppercase tracking-[0.24em] text-slate-500;
+  }
+  .field-input {
+    @apply w-full rounded-lg border border-white/10 bg-ink-850 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus-visible:border-amber-400/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70 disabled:opacity-50;
+  }
   .seg-btn {
     @apply inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-500 transition hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70 disabled:cursor-not-allowed disabled:opacity-50;
   }

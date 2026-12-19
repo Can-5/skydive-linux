@@ -174,3 +174,59 @@ export async function onSidecarEvent(
   );
   return unlisten;
 }
+
+// --- Model settings (Rust `settings` module) ---
+
+/** Saved model connection settings. The API key is never sent to the
+ *  frontend — only `has_api_key` and a masked hint are exposed. */
+export interface ModelSettings {
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  api_key_hint: string;
+}
+
+export interface SaveModelSettingsInput {
+  baseUrl: string;
+  model: string;
+  /** Omit to keep the stored key, pass "" to clear it. */
+  apiKey?: string;
+}
+
+export interface TestConnectionResult {
+  ok: boolean;
+  message: string;
+  models: string[];
+}
+
+/** Get the saved model connection settings from the Rust core. */
+export async function getModelSettings(): Promise<ModelSettings> {
+  return invoke<ModelSettings>("get_model_settings");
+}
+
+/** Save model connection settings (persisted by the Rust core). */
+export async function saveModelSettings(
+  input: SaveModelSettingsInput
+): Promise<ModelSettings> {
+  return invoke<ModelSettings>("set_model_settings", {
+    req: {
+      baseUrl: input.baseUrl,
+      model: input.model,
+      apiKey: input.apiKey ?? null,
+    },
+  });
+}
+
+/** Test a model endpoint (GET {baseUrl}/models) without saving first.
+ *  Empty fields fall back to the stored settings on the Rust side. */
+export async function testModelConnection(input: {
+  baseUrl?: string;
+  apiKey?: string;
+}): Promise<TestConnectionResult> {
+  return invoke<TestConnectionResult>("test_model_connection", {
+    req: {
+      baseUrl: input.baseUrl ?? null,
+      apiKey: input.apiKey ?? null,
+    },
+  });
+}

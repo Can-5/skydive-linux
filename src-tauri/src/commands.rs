@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::State;
 
 use crate::permission::{PermissionLevel, PermissionManager};
+use crate::settings::{normalize_base_url, AppSettings, ModelSettingsState, ModelSettingsView};
 use crate::sidecar_ws::{SidecarMessage, SidecarWsBridge};
 
 /// Request from frontend to execute an action.
@@ -136,6 +138,213 @@ pub async fn respond_to_permission(
     }
 }
 
+/// Request to save model settings. `api_key: None` keeps the stored key,
+/// `Some("")` clears it.
+#[derive(Debug, Deserialize)]
+pub struct SaveModelSettingsRequest {
+    pub base_url: String,
+    pub model: String,
+    pub api_key: Option<String>,
+}
+
+/// Request to test a model connection. Empty fields fall back to the
+/// stored settings.
+#[derive(Debug, Deserialize)]
+pub struct TestModelConnectionRequest {
+    pub base_url: Option<String>,
+    pub api_key: Option<String>,
+}
+
+/// Result of a model connection test (reported in-band, never as Err).
+#[derive(Debug, Serialize)]
+pub struct TestConnectionResponse {
+    pub ok: bool,
+    pub message: String,
+    pub models: Vec<String>,
+}
+
+fn snippet(text: &str, max_chars: usize) -> String {
+    text.chars().take(max_chars).collect()
+}
+
+/// Tauri command: get the saved model settings (API key masked).
+#[tauri::command]
+pub async fn get_model_settings(
+    settings_state: State<'_, ModelSettingsState>,
+) -> Result<ModelSettingsView, String> {
+    Ok(ModelSettingsView::from(&settings_state.inner().snapshot()))
+}
+
+/// Tauri command: save model settings to disk.
+#[tauri::command]
+pub async fn set_model_settings(
+    settings_state: State<'_, ModelSettingsState>,
+    req: SaveModelSettingsRequest,
+) -> Result<ModelSettingsView, String> {
+    let updated = settings_state
+        .inner()
+        .update(&req.base_url, &req.model, req.api_key.as_deref())?;
+    Ok(ModelSettingsView::from(&updated))
+}
+
+/// Tauri command: test the model endpoint by listing its models
+/// (`GET {base_url}/models`). Connection problems are reported in-band
+/// (`ok: false`) so the UI can show them without a failed invoke.
+#[tauri::command]
+pub async fn test_model_connection(
+    settings_state: State<'_, ModelSettingsState>,
+    req: TestModelConnectionRequest,
+) -> Result<TestConnectionResponse, String> {
+    let stored = settings_state.inner().snapshot();
+    let base = match req.base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(b) => normalize_base_url(b),
+        None => normalize_base_url(&stored.base_url),
+    };
+    let key = match req.api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(k) => k.to_string(),
+        None => stored.api_key.clone(),
+    };
+    if base.is_empty() {
+        return Ok(TestConnectionResponse {
+            ok: false,
+            message: "Base URL boş — önce bir sağlayıcı seç veya URL gir.".to_string(),
+            models: vec![],
+        });
+    }
+    if !base.starts_with("http://") && !base.starts_with("https://") {
+        return Ok(TestConnectionResponse {
+            ok: false,
+            message: format!("Base URL http:// veya https:// ile başlamalı: {base}"),
+            models: vec![],
+        });
+    }
+
+    let url = format!("{base}/models");
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return Ok(TestConnectionResponse {
+                ok: false,
+                message: format!("HTTP istemcisi kurulamadı: {e}"),
+                models: vec![],
+            })
+        }
+    };
+    let mut request = client.get(&url);
+    if !key.is_empty() {
+        request = request.bearer_auth(&key);
+    }
+    let response = match request.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            return Ok(TestConnectionResponse {
+                ok: false,
+                message: format!(
+                    "Bağlanılamadı ({url}): {e}. Sunucunun çalıştığından emin ol \
+                     (Ollama için: ollama serve, LM Studio için: sunucuyu başlat)."
+                ),
+                models: vec![],
+            })
+        }
+    };
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Ok(TestConnectionResponse {
+            ok: false,
+            message: format!("HTTP {status} — {}", snippet(&body, 300)),
+            models: vec![],
+        });
+    }
+    let value: serde_json::Value = match response.json().await {
+        Ok(v) => v,
+        Err(e) => {
+            return Ok(TestConnectionResponse {
+                ok: false,
+                message: format!("Cevap JSON olarak okunamadı: {e}"),
+                models: vec![],
+            })
+        }
+    };
+    let mut models: Vec<String> = Vec::new();
+    if let Some(arr) = value.get("data").and_then(|d| d.as_array()) {
+        for item in arr.iter().take(50) {
+            if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                models.push(id.to_string());
+            }
+        }
+    }
+    let message = if models.is_empty() {
+        "Bağlantı OK ama model listesi boş döndü.".to_string()
+    } else {
+        format!("Bağlantı OK — {} model bulundu.", models.len())
+    };
+    Ok(TestConnectionResponse {
+        ok: true,
+        message,
+        models,
+    })
+}
+
+/// Call an OpenAI-compatible chat completions endpoint and return the
+/// assistant's reply text.
+async fn model_chat(settings: &AppSettings, user_message: &str) -> Result<String, String> {
+    let url = format!(
+        "{}/chat/completions",
+        normalize_base_url(&settings.base_url)
+    );
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| format!("HTTP istemcisi kurulamadı: {e}"))?;
+    let mut request = client.post(&url).json(&serde_json::json!({
+        "model": settings.model,
+        "messages": [
+            {
+                "role": "system",
+                "content": "Sen SkyDive Linux masaüstü ajansın. Kısa, net ve faydalı cevaplar ver. Kullanıcı Türkçe yazıyorsa Türkçe cevap ver."
+            },
+            {"role": "user", "content": user_message}
+        ]
+    }));
+    if !settings.api_key.is_empty() {
+        request = request.bearer_auth(&settings.api_key);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("Model isteği başarısız ({url}): {e}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!(
+            "Model HTTP {status} döndü: {}",
+            snippet(&body, 300)
+        ));
+    }
+    let value: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Model cevabı okunamadı: {e}"))?;
+    value
+        .get("choices")
+        .and_then(|c| c.as_array())
+        .and_then(|a| a.first())
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .map(|s| s.to_string())
+        .ok_or_else(|| {
+            format!(
+                "Model cevabı parse edilemedi: {}",
+                snippet(&value.to_string(), 300)
+            )
+        })
+}
+
 /// Tauri command: capture the screen via sidecar WebSocket.
 #[tauri::command]
 pub async fn capture_screen(
@@ -222,12 +431,25 @@ pub async fn execute_action(
 }
 
 /// Tauri command: handle a chat message from the frontend.
-/// Captures current screen state via sidecar, returns agent response.
+/// If a model connection is configured in settings, the reply comes
+/// directly from the model endpoint; otherwise falls back to observing
+/// the current screen state via the sidecar.
 #[tauri::command]
 pub async fn send_message(
     sidecar_bridge: State<'_, Arc<SidecarWsBridge>>,
+    settings_state: State<'_, ModelSettingsState>,
     req: SendMessageRequest,
 ) -> Result<SendMessageResponse, String> {
+    let settings = settings_state.inner().snapshot();
+    if settings.is_model_configured() {
+        let response = model_chat(&settings, &req.message).await?;
+        return Ok(SendMessageResponse {
+            response,
+            actions: vec![],
+            screen_observation: None,
+        });
+    }
+
     // Try to observe current screen state via sidecar.
     let screen_observation: Option<serde_json::Value> = sidecar_bridge
         .send_and_wait(

@@ -6,16 +6,19 @@ use tauri::{Emitter, Manager};
 mod commands;
 mod isolated_agent;
 mod permission;
+mod settings;
 mod sidecar_ws;
 
 use commands::*;
 use isolated_agent::toggle_isolated_mode;
 use isolated_agent::IsolatedAgentState;
 use permission::PermissionManager;
+use settings::ModelSettingsState;
 use sidecar_ws::{SidecarResponse, SidecarWsBridge};
 
 fn main() {
     tauri::Builder::default()
+        .manage(ModelSettingsState::new())
         .manage(PermissionManager::new())
         .manage(Arc::new(SidecarWsBridge::new()))
         .manage(IsolatedAgentState::new(None))
@@ -28,6 +31,9 @@ fn main() {
             execute_action,
             send_message,
             toggle_isolated_mode,
+            get_model_settings,
+            set_model_settings,
+            test_model_connection,
         ])
         .setup(|app| {
             let window = app.get_webview_window("main").unwrap();

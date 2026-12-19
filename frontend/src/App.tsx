@@ -1,7 +1,8 @@
 import { useState, useEffect } from "react";
 import ChatPanel from "./components/ChatPanel";
 import LiveActivityPanel from "./components/LiveActivityPanel";
-import { AlertIcon, CameraIcon, DiveMark, SpinnerIcon, XIcon } from "./components/icons";
+import SettingsPanel from "./components/SettingsPanel";
+import { AlertIcon, CameraIcon, DiveMark, GearIcon, SpinnerIcon, XIcon } from "./components/icons";
 import {
   getPermissionLevel,
   setPermissionLevel,
@@ -10,7 +11,7 @@ import {
   type PermissionLevel,
 } from "./lib/api";
 
-const APP_VERSION = "0.1.2";
+const APP_VERSION = "0.1.3";
 
 const LEVEL_META: Record<
   PermissionLevel,
@@ -41,6 +42,7 @@ function App() {
   const [screenshot, setScreenshot] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [captureError, setCaptureError] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -185,6 +187,16 @@ function App() {
 
           <button
             type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Ayarlar"
+            title="Ayarlar — model bağlantısı"
+            className="icon-btn"
+          >
+            <GearIcon className="h-[18px] w-[18px]" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => void handleCapture()}
             disabled={capturing}
             className="btn-signal"
@@ -290,6 +302,9 @@ function App() {
           </p>
         </div>
       )}
+
+      {/* Settings modal */}
+      {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
     </div>
   );
 }
