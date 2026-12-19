@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import ChatPanel from "./components/ChatPanel";
 import LiveActivityPanel from "./components/LiveActivityPanel";
+import { AlertIcon, CameraIcon, DiveMark, SpinnerIcon, XIcon } from "./components/icons";
 import {
   getPermissionLevel,
   setPermissionLevel,
@@ -9,10 +10,27 @@ import {
   type PermissionLevel,
 } from "./lib/api";
 
-const LEVEL_LABEL: Record<PermissionLevel, string> = {
-  1: "Normal",
-  2: "Gelişmiş",
-  3: "Yönetici",
+const APP_VERSION = "0.1.2";
+
+const LEVEL_META: Record<
+  PermissionLevel,
+  { label: string; dot: string; active: string }
+> = {
+  1: {
+    label: "Normal",
+    dot: "bg-emerald-400",
+    active: "bg-emerald-400/15 text-emerald-300 ring-1 ring-emerald-400/50",
+  },
+  2: {
+    label: "Gelişmiş",
+    dot: "bg-amber-400",
+    active: "bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/50",
+  },
+  3: {
+    label: "Yönetici",
+    dot: "bg-red-400",
+    active: "bg-red-400/15 text-red-300 ring-1 ring-red-400/50",
+  },
 };
 
 function App() {
@@ -26,7 +44,7 @@ function App() {
 
   useEffect(() => {
     let cancelled = false;
-    let unlisten: (() => void) | undefined;
+    const unlistens: Array<() => void> = [];
 
     getPermissionLevel()
       .then((level) => {
@@ -39,20 +57,37 @@ function App() {
         if (!cancelled) setLoading(false);
       });
 
-    // NOTE: do NOT call the unlisten function immediately — it must stay
-    // subscribed for the lifetime of the component.
-    onSidecarEvent("sidecar-connected", () => {
-      if (!cancelled) setSidecarConnected(true);
-    }).then((u) => {
-      if (cancelled) u();
-      else unlisten = u;
-    });
+    const track = (p: Promise<() => void>) => {
+      void p.then((u) => {
+        if (cancelled) u();
+        else unlistens.push(u);
+      });
+    };
+    track(
+      onSidecarEvent("sidecar-connected", () => {
+        if (!cancelled) setSidecarConnected(true);
+      })
+    );
+    track(
+      onSidecarEvent("sidecar-disconnected", () => {
+        if (!cancelled) setSidecarConnected(false);
+      })
+    );
 
     return () => {
       cancelled = true;
-      unlisten?.();
+      unlistens.forEach((u) => u());
     };
   }, []);
+
+  useEffect(() => {
+    if (!screenshot) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setScreenshot(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [screenshot]);
 
   const handleLevelChange = async (level: PermissionLevel) => {
     if (level === permissionLevel || levelSaving) return;
@@ -91,98 +126,168 @@ function App() {
 
   if (loading) {
     return (
-      <div className="h-screen w-full flex items-center justify-center bg-gray-900 text-white">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
+      <div className="flex h-screen w-full flex-col items-center justify-center gap-4 bg-ink-950">
+        <div className="flex h-14 w-14 animate-pulse items-center justify-center rounded-2xl border border-amber-400/30 bg-amber-400/10 text-signal">
+          <DiveMark className="h-8 w-8" />
+        </div>
+        <p className="font-mono text-[11px] uppercase tracking-[0.3em] text-slate-500">
+          SkyDive başlatılıyor
+        </p>
       </div>
     );
   }
 
   return (
-    <div className="relative h-screen w-full bg-gray-950 text-gray-100 overflow-hidden flex flex-col">
-      <header className="h-16 border-b border-gray-800 flex items-center justify-between px-6 bg-gray-900">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-white font-bold text-lg">
-            S
+    <div className="flex h-screen w-full flex-col overflow-hidden bg-ink-950 font-sans text-slate-100">
+      {/* Top bar */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] bg-ink-900 px-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-signal text-ink-950 shadow-sm">
+            <DiveMark className="h-6 w-6" />
           </div>
-          <h1 className="text-lg font-semibold">SkyDive Linux</h1>
+          <div className="min-w-0 leading-tight">
+            <h1 className="truncate text-[15px] font-bold tracking-tight text-white">
+              SkyDive Linux
+            </h1>
+            <p className="hidden font-mono text-[9px] uppercase tracking-[0.22em] text-slate-500 sm:block">
+              Otonom masaüstü ajanı
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          {/* Permission level segmented control */}
           <div
-            className="flex items-center gap-1"
+            className="hidden items-center gap-0.5 rounded-lg border border-white/10 bg-ink-850 p-1 md:flex"
             role="group"
             aria-label="İzin seviyesi"
           >
-            {([1, 2, 3] as PermissionLevel[]).map((level) => (
-              <button
-                key={level}
-                onClick={() => handleLevelChange(level)}
-                disabled={levelSaving}
-                title={`Seviye ${level}: ${LEVEL_LABEL[level]}`}
-                aria-pressed={permissionLevel === level}
-                className={`px-2 py-1 rounded text-xs transition ${
-                  permissionLevel === level
-                    ? level === 1
-                      ? "bg-green-900/40 text-green-400 border border-green-700"
-                      : level === 2
-                        ? "bg-yellow-900/40 text-yellow-400 border border-yellow-700"
-                        : "bg-red-900/40 text-red-400 border border-red-700"
-                    : "text-gray-500 border border-transparent hover:text-gray-300"
-                } disabled:opacity-50`}
-              >
-                Seviye {level} · {LEVEL_LABEL[level]}
-              </button>
-            ))}
+            {([1, 2, 3] as PermissionLevel[]).map((level) => {
+              const meta = LEVEL_META[level];
+              const active = permissionLevel === level;
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  onClick={() => void handleLevelChange(level)}
+                  disabled={levelSaving}
+                  aria-pressed={active}
+                  title={`Seviye ${level}: ${meta.label}`}
+                  className={`seg-btn ${active ? meta.active : ""}`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
+                  <span className="font-mono">{level}</span>
+                  <span className="hidden lg:inline">{meta.label}</span>
+                </button>
+              );
+            })}
           </div>
-        </div>
-        <div className="flex items-center gap-3">
+
           <button
-            onClick={handleCapture}
+            type="button"
+            onClick={() => void handleCapture()}
             disabled={capturing}
-            className="px-3 py-1.5 rounded text-xs bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50 transition"
+            className="btn-signal"
           >
-            {capturing ? "Yakalanıyor…" : "📷 Ekranı Yakala"}
-          </button>
-          <div className="flex items-center gap-2 text-xs">
-            <span className={`w-2 h-2 rounded-full ${
-              sidecarConnected ? "bg-green-500" : "bg-gray-600"
-            }`}></span>
-            <span className="text-gray-400">
-              {sidecarConnected ? "Sidecar bağlı" : "Sidecar bekleniyor"} · Fedora KDE Wayland · SELinux Enforcing
+            {capturing ? (
+              <SpinnerIcon className="h-4 w-4" />
+            ) : (
+              <CameraIcon className="h-4 w-4" />
+            )}
+            <span className="hidden sm:inline">
+              {capturing ? "Yakalanıyor…" : "Ekranı Yakala"}
             </span>
-          </div>
+          </button>
         </div>
       </header>
 
+      {/* Capture error */}
       {captureError && (
-        <div className="px-6 py-2 bg-red-950/60 border-b border-red-900 text-xs text-red-300 flex items-center justify-between">
-          <span>{captureError}</span>
-          <button onClick={() => setCaptureError(null)} className="text-red-400 hover:text-red-200">
-            ✕
+        <div
+          role="alert"
+          className="animate-fade-up flex shrink-0 items-center justify-between gap-3 border-b border-red-500/25 bg-red-500/[0.08] px-5 py-2.5"
+        >
+          <p className="flex min-w-0 items-center gap-2 text-sm text-red-300">
+            <AlertIcon className="h-4 w-4 shrink-0" />
+            <span className="truncate">{captureError}</span>
+          </p>
+          <button
+            type="button"
+            onClick={() => setCaptureError(null)}
+            aria-label="Hata mesajını kapat"
+            className="icon-btn !h-7 !w-7 shrink-0"
+          >
+            <XIcon className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
-      <main className="flex-1 flex overflow-hidden">
-        <ChatPanel />
-        <LiveActivityPanel />
+      {/* Workspace */}
+      <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <section className="min-h-0 min-w-0 flex-1" aria-label="Ajan sohbeti">
+          <ChatPanel />
+        </section>
+        <aside
+          className="h-[38%] w-full shrink-0 border-t border-white/[0.07] lg:h-auto lg:w-[380px] lg:border-l lg:border-t-0"
+          aria-label="Canlı etkinlik paneli"
+        >
+          <LiveActivityPanel />
+        </aside>
       </main>
 
+      {/* Status bar */}
+      <footer className="flex h-8 shrink-0 items-center justify-between border-t border-white/[0.07] bg-ink-900 px-4 font-mono text-[10px] uppercase tracking-wider text-slate-500">
+        <span className="flex items-center gap-2">
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              sidecarConnected ? "animate-pulse-dot bg-emerald-400" : "bg-slate-600"
+            }`}
+          />
+          <span className={sidecarConnected ? "text-emerald-400" : ""}>
+            {sidecarConnected ? "Sidecar bağlı" : "Sidecar bekleniyor"}
+          </span>
+        </span>
+        <span className="hidden md:block">
+          Fedora KDE · Wayland · SELinux Enforcing
+        </span>
+        <span>
+          Seviye {permissionLevel} · v{APP_VERSION}
+        </span>
+      </footer>
+
+      {/* Screenshot modal */}
       {screenshot && (
         <div
-          className="absolute inset-0 bg-black/85 flex flex-col items-center justify-center p-8 z-50"
-          onClick={() => setScreenshot(null)}
+          className="fixed inset-0 z-50 flex flex-col bg-black/85 backdrop-blur-sm"
           role="dialog"
+          aria-modal="true"
           aria-label="Ekran görüntüsü önizlemesi"
+          onClick={() => setScreenshot(null)}
         >
-          <img
-            src={screenshot}
-            alt="Yakalanan ekran görüntüsü"
-            className="max-w-full max-h-[85vh] rounded-lg border border-gray-700 shadow-2xl"
-          />
-          <button
-            onClick={() => setScreenshot(null)}
-            className="mt-4 px-4 py-2 rounded bg-gray-800 text-sm text-gray-200 hover:bg-gray-700 border border-gray-600"
-          >
-            Kapat
-          </button>
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-5">
+            <p className="font-mono text-[11px] uppercase tracking-[0.24em] text-slate-400">
+              Ekran Yakalama
+            </p>
+            <button
+              type="button"
+              onClick={() => setScreenshot(null)}
+              aria-label="Önizlemeyi kapat"
+              className="icon-btn"
+            >
+              <XIcon className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
+            <img
+              src={screenshot}
+              alt="Yakalanan ekran görüntüsü"
+              className="animate-modal-in max-h-full max-w-full rounded-xl border border-white/15 shadow-cockpit"
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>
+          <p className="shrink-0 pb-4 text-center font-mono text-[10px] uppercase tracking-wider text-slate-600">
+            Kapatmak için Esc veya dışarı tıkla
+          </p>
         </div>
       )}
     </div>

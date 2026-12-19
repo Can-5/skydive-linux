@@ -1,0 +1,115 @@
+interface IconProps {
+  className?: string;
+}
+
+function base(props: IconProps) {
+  return {
+    className: props.className,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
+}
+
+/** SkyDive parachute mark — the one recognizable brand glyph. */
+export function DiveMark({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M2.5 9.5a9.5 6.5 0 0 1 19 0" />
+      <path d="M21.5 9.5c-1.6 1.3-3.2 1.3-4.8 0-1.5 1.3-3.1 1.3-4.7 0-1.6 1.3-3.2 1.3-4.8 0-1.5-1.3-3.1-1.3-4.7 0z" />
+      <path d="M5.2 10.4l5.3 5.8M18.8 10.4l-5.3 5.8M12 10.8v5.4" />
+      <circle cx="12" cy="18.6" r="1.4" fill="currentColor" stroke="none" />
+      <path d="M12 20.1l-1.3 2.3M12 20.1l1.5 2.1" />
+    </svg>
+  );
+}
+
+export function SendIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M4 12h13M13 6l5 6-5 6" />
+    </svg>
+  );
+}
+
+export function CameraIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M4 8h3l2-2.5h6L17 8h3v11H4z" />
+      <circle cx="12" cy="13.2" r="3.2" />
+    </svg>
+  );
+}
+
+export function CheckIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
+
+export function XIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
+  );
+}
+
+export function ShieldIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M12 3l7 2.6V11c0 4.8-3 8.2-7 10-4-1.8-7-5.2-7-10V5.6z" />
+      <path d="M9.5 12l2 2 3.5-4" />
+    </svg>
+  );
+}
+
+export function TerminalIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <rect x="3" y="4.5" width="18" height="15" rx="2" />
+      <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17" />
+    </svg>
+  );
+}
+
+export function ActivityIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M3 12h4l2.5-6 4 12L16 12h5" />
+    </svg>
+  );
+}
+
+export function AlertIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M12 4L2.8 20h18.4z" />
+      <path d="M12 10v4.2" />
+      <circle cx="12" cy="17.2" r="0.7" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function SpinnerIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })} className={`${className ?? ""} animate-spin`}>
+      <path d="M12 3a9 9 0 1 0 9 9" />
+    </svg>
+  );
+}
+
+export function SparkleIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7z" />
+      <path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" />
+    </svg>
+  );
+}
