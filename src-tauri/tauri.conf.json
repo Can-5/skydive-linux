@@ -1,0 +1,38 @@
+{
+  "productName": "SkyDive Linux",
+  "version": "0.1.0",
+  "identifier": "com.skydive.linux",
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../frontend/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "SkyDive Linux",
+        "width": 1200,
+        "height": 800,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "rpm"],
+    "linux": {
+      "deb": {
+        "depends": ["libwebkit2gtk-4.0-37", "libayatana-appindicator3-1"]
+      },
+      "rpm": {
+        "depends": ["webkit2gtk3", "libayatana-appindicator3"]
+      },
+      "appimage": {}
+    }
+  }
+}
