@@ -2883,6 +2883,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tauri",
+ "tauri-build",
  "tokio",
  "tokio-tungstenite",
  "url",
