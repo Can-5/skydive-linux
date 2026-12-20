@@ -7,7 +7,7 @@ import {
   type TestConnectionResult,
 } from "../lib/api";
 
-type PresetId = "openai" | "ollama" | "custom";
+type PresetId = "openai" | "nvidia" | "ollama" | "custom";
 
 const PRESETS: Record<
   PresetId,
@@ -18,6 +18,12 @@ const PRESETS: Record<
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-4o-mini",
     hint: "OpenAI; OpenRouter, Groq gibi OpenAI uyumlu servisler de bu şablonla çalışır, Base URL'yi değiştirmen yeterli.",
+  },
+  nvidia: {
+    label: "NVIDIA (NIM)",
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    model: "meta/llama-3.1-8b-instruct",
+    hint: "NVIDIA NIM / build.nvidia.com API'si. Anahtarını NVIDIA geliştirici sayfasından al (nvapi-... ile başlar).",
   },
   ollama: {
     label: "Ollama (yerel)",
@@ -35,6 +41,7 @@ const PRESETS: Record<
 
 function inferPreset(baseUrl: string): PresetId {
   if (baseUrl.startsWith("https://api.openai.com")) return "openai";
+  if (baseUrl.includes("nvidia")) return "nvidia";
   if (baseUrl.includes("11434")) return "ollama";
   return "custom";
 }
