@@ -1,6 +1,24 @@
-import { useState, useEffect, useRef } from "react";
-import { sendMessage, type SendMessageResponse } from "../lib/api";
-import { DiveMark, SendIcon } from "./icons";
+import { useEffect, useRef, useState } from "react";
+import {
+  captureScreen,
+  onModelToken,
+  sendMessage,
+  transcribeAudio,
+  type SendMessageResponse,
+} from "../lib/api";
+import {
+  CheckIcon,
+  CopyIcon,
+  DiveMark,
+  DownloadIcon,
+  MicIcon,
+  PlusIcon,
+  RefreshIcon,
+  SendIcon,
+  TrashIcon,
+  ZapIcon,
+} from "./icons";
+import Markdown from "./Markdown";
 
 interface Message {
   id: string;
@@ -8,7 +26,28 @@ interface Message {
   content: string;
   timestamp: number;
   actions?: string[];
+  streaming?: boolean;
 }
+
+interface Conversation {
+  id: string;
+  title: string;
+  messages: Message[];
+  createdAt: number;
+}
+
+export interface ChatPanelProps {
+  /** Ekran görüntüsü alındığında (galeri için) çağrılır. */
+  onCapture?: (imageBase64: string) => void;
+  /** App'teki toast sistemine bildirir. */
+  notify?: (message: string) => void;
+  /** Dosya gezgininden yol ekleme isteği (nonce değişince uygulanır). */
+  insertRequest?: { text: string; nonce: number } | null;
+  /** Ctrl+Shift+N sonrası App bu sayacı artırır; yeni sohbet açılır. */
+  newChatNonce?: number;
+}
+
+const LS_KEY = "skydive.conversations.v1";
 
 const SUGGESTIONS = [
   "Firefox'u aç",
@@ -25,63 +64,408 @@ function formatTime(ts: number): string {
   });
 }
 
-export default function ChatPanel() {
-  const [messages, setMessages] = useState<Message[]>([]);
+function freshConversation(): Conversation {
+  return {
+    id: crypto.randomUUID(),
+    title: "Yeni sohbet",
+    messages: [],
+    createdAt: Date.now(),
+  };
+}
+
+function loadConversations(): Conversation[] {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Conversation[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (c) => c && typeof c.id === "string" && Array.isArray(c.messages)
+    );
+  } catch {
+    return [];
+  }
+}
+
+function downloadText(filename: string, text: string) {
+  const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  let bin = "";
+  const CH = 0x8000;
+  for (let i = 0; i < buf.length; i += CH) {
+    bin += String.fromCharCode(...buf.subarray(i, i + CH));
+  }
+  return btoa(bin);
+}
+
+export default function ChatPanel({
+  onCapture,
+  notify,
+  insertRequest,
+  newChatNonce,
+}: ChatPanelProps) {
+  const [store, setStore] = useState(() => {
+    const loaded = loadConversations();
+    const convs = loaded.length > 0 ? loaded : [freshConversation()];
+    return { convs, activeId: convs[0].id };
+  });
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const storeRef = useRef(store);
+  const sendingRef = useRef(false);
+  const streamingIdRef = useRef<string | null>(null);
+  const streamedRef = useRef("");
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const mimeRef = useRef("audio/webm");
+
+  useEffect(() => {
+    storeRef.current = store;
+  }, [store]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_KEY, JSON.stringify(store.convs));
+    } catch {
+      /* kota doluysa sohbet yine de bellekte yaşar */
+    }
+  }, [store.convs]);
+
+  const active =
+    store.convs.find((c) => c.id === store.activeId) ?? store.convs[0];
+  const messages: Message[] = active?.messages ?? [];
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, sending]);
 
-  const doSend = async (raw: string) => {
-    const text = raw.trim();
-    if (!text || sending) return;
+  const patchMessages = (
+    fn: (msgs: Message[]) => Message[],
+    convId?: string
+  ) => {
+    const id = convId ?? storeRef.current.activeId;
+    setStore((s) => ({
+      ...s,
+      convs: s.convs.map((c) => {
+        if (c.id !== id) return c;
+        const next = fn(c.messages);
+        let title = c.title;
+        if (title === "Yeni sohbet") {
+          const firstUser = next.find((m) => m.role === "user");
+          if (firstUser) title = firstUser.content.slice(0, 42);
+        }
+        return { ...c, messages: next, title };
+      }),
+    }));
+  };
 
-    setMessages((prev) => [
-      ...prev,
-      { id: crypto.randomUUID(), role: "user", content: text, timestamp: Date.now() },
-    ]);
+  // Streaming token'ları: model-token olayları aktif yer tutucuyu besler.
+  useEffect(() => {
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    onModelToken((token) => {
+      const id = streamingIdRef.current;
+      if (!id) return;
+      streamedRef.current += token;
+      patchMessages((msgs) =>
+        msgs.map((m) => (m.id === id ? { ...m, content: m.content + token } : m))
+      );
+    })
+      .then((u) => {
+        if (alive) unlisten = u;
+        else u();
+      })
+      .catch(() => {
+        /* tarayıcı önizlemesinde Tauri yok — sessiz geç */
+      });
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const newConversation = () => {
+    const c = freshConversation();
+    setStore((s) => ({ convs: [c, ...s.convs], activeId: c.id }));
     setInput("");
+    setTimeout(() => inputRef.current?.focus(), 50);
+  };
+
+  useEffect(() => {
+    if (newChatNonce && newChatNonce > 0) newConversation();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newChatNonce]);
+
+  useEffect(() => {
+    if (!insertRequest) return;
+    setInput((prev) =>
+      prev.trim() ? `${prev.trim()} ${insertRequest.text}` : insertRequest.text
+    );
+    inputRef.current?.focus();
+  }, [insertRequest]);
+
+  const deleteConversation = (id: string) => {
+    setStore((s) => {
+      const convs = s.convs.filter((c) => c.id !== id);
+      const next = convs.length > 0 ? convs : [freshConversation()];
+      return {
+        convs,
+        activeId: s.activeId === id ? next[0].id : s.activeId,
+      };
+    });
+  };
+
+  const send = async (raw: string, opts?: { addUser?: boolean }) => {
+    const text = raw.trim();
+    if (!text || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
+    const convId = storeRef.current.activeId;
+
+    if (opts?.addUser !== false) {
+      patchMessages(
+        (ms) => [
+          ...ms,
+          { id: crypto.randomUUID(), role: "user", content: text, timestamp: Date.now() },
+        ],
+        convId
+      );
+    }
+    setInput("");
+    streamedRef.current = "";
+    const placeholderId = crypto.randomUUID();
+    streamingIdRef.current = placeholderId;
+    patchMessages(
+      (ms) => [
+        ...ms,
+        {
+          id: placeholderId,
+          role: "agent",
+          content: "",
+          timestamp: Date.now(),
+          streaming: true,
+        },
+      ],
+      convId
+    );
 
     try {
       const response: SendMessageResponse = await sendMessage(text);
       const actions = (response.actions ?? []).map((a) =>
         typeof a === "string" ? a : JSON.stringify(a)
       );
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          role: "agent",
-          content: response.response,
-          timestamp: Date.now(),
-          actions: actions.length > 0 ? actions : undefined,
-        },
-      ]);
+      patchMessages(
+        (ms) =>
+          ms.map((m) =>
+            m.id === placeholderId
+              ? {
+                  ...m,
+                  content:
+                    streamedRef.current || response.response || "—",
+                  streaming: false,
+                  actions: actions.length > 0 ? actions : undefined,
+                }
+              : m
+          ),
+        convId
+      );
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          role: "system",
-          content: `Bağlantı hatası: ${err instanceof Error ? err.message : String(err)}`,
-          timestamp: Date.now(),
-        },
-      ]);
+      patchMessages((ms) => ms.filter((m) => m.id !== placeholderId), convId);
+      patchMessages(
+        (ms) => [
+          ...ms,
+          {
+            id: crypto.randomUUID(),
+            role: "system",
+            content: `Bağlantı hatası: ${err instanceof Error ? err.message : String(err)}`,
+            timestamp: Date.now(),
+          },
+        ],
+        convId
+      );
     } finally {
+      streamingIdRef.current = null;
+      sendingRef.current = false;
       setSending(false);
       inputRef.current?.focus();
     }
   };
 
+  const doSend = (raw: string) => void send(raw);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void doSend(input);
+    doSend(input);
   };
+
+  const copyMessage = async (msg: Message) => {
+    try {
+      await navigator.clipboard.writeText(msg.content);
+      setCopiedId(msg.id);
+      notify?.("Mesaj kopyalandı");
+      setTimeout(() => setCopiedId((c) => (c === msg.id ? null : c)), 1600);
+    } catch {
+      notify?.("Pano kullanılamıyor");
+    }
+  };
+
+  const regenerate = (msgId: string) => {
+    const idx = messages.findIndex((m) => m.id === msgId);
+    if (idx < 0) return;
+    const prevUser = [...messages.slice(0, idx)]
+      .reverse()
+      .find((m) => m.role === "user");
+    if (!prevUser) {
+      notify?.("Yeniden üretilecek kullanıcı mesajı bulunamadı");
+      return;
+    }
+    patchMessages((ms) => ms.filter((m) => m.id !== msgId));
+    void send(prevUser.content, { addUser: false });
+  };
+
+  const exportMessage = (msg: Message) => {
+    const name = `skydive-cevap-${new Date(msg.timestamp)
+      .toISOString()
+      .slice(0, 19)
+      .replace(/[:T]/g, "-")}.md`;
+    downloadText(name, msg.content);
+    notify?.("Cevap .md olarak indirildi");
+  };
+
+  const exportConversation = () => {
+    if (messages.length === 0) return;
+    const text = messages
+      .map(
+        (m) =>
+          `## ${m.role === "user" ? "Sen" : m.role === "agent" ? "Ajan" : "Sistem"}\n\n${m.content}`
+      )
+      .join("\n\n");
+    downloadText(
+      `skydive-sohbet-${new Date().toISOString().slice(0, 10)}.md`,
+      text
+    );
+    notify?.("Sohbet .md olarak indirildi");
+  };
+
+  const quickCapture = async () => {
+    try {
+      const r = await captureScreen();
+      if (r.imageBase64) {
+        onCapture?.(r.imageBase64);
+        notify?.("Ekran görüntüsü alındı");
+      } else {
+        notify?.("Ekran görüntüsü boş döndü");
+      }
+    } catch (err) {
+      notify?.(
+        `Ekran görüntüsü alınamadı: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  };
+
+  // --- Sesli giriş ---
+  const stopTracks = () => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+  };
+
+  const finishRecording = async (mime: string) => {
+    setRecording(false);
+    stopTracks();
+    const blob = new Blob(chunksRef.current, { type: mime || mimeRef.current });
+    chunksRef.current = [];
+    if (blob.size === 0) {
+      setVoiceError("Ses kaydedilemedi (boş kayıt).");
+      return;
+    }
+    try {
+      const b64 = await blobToBase64(blob);
+      const text = await transcribeAudio(b64, mime || mimeRef.current);
+      if (text.trim()) {
+        setInput((prev) =>
+          prev.trim() ? `${prev.trim()} ${text.trim()}` : text.trim()
+        );
+        inputRef.current?.focus();
+      } else {
+        setVoiceError("Ses tanınamadı (boş metin döndü).");
+      }
+    } catch (err) {
+      setVoiceError(
+        `Ses tanıma hatası: ${err instanceof Error ? err.message : String(err)} (sidecar kurulu mu? scripts/install-sidecar.sh)`
+      );
+    }
+  };
+
+  const toggleRecording = async () => {
+    if (recording) {
+      recorderRef.current?.stop();
+      return;
+    }
+    setVoiceError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const candidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+        "audio/ogg",
+        "audio/mp4",
+      ];
+      const mime =
+        candidates.find(
+          (t) =>
+            typeof MediaRecorder !== "undefined" &&
+            MediaRecorder.isTypeSupported(t)
+        ) ?? "";
+      mimeRef.current = mime || "audio/webm";
+      const rec =
+        mime && typeof MediaRecorder !== "undefined"
+          ? new MediaRecorder(stream, { mimeType: mime })
+          : new MediaRecorder(stream);
+      chunksRef.current = [];
+      rec.ondataavailable = (e) => {
+        if (e.data.size > 0) chunksRef.current.push(e.data);
+      };
+      rec.onstop = () => void finishRecording(rec.mimeType);
+      rec.start();
+      recorderRef.current = rec;
+      setRecording(true);
+    } catch {
+      stopTracks();
+      setVoiceError("Mikrofon erişimi reddedildi veya kullanılamıyor.");
+    }
+  };
+
+  useEffect(
+    () => () => {
+      try {
+        recorderRef.current?.stop();
+      } catch {
+        /* zaten durmuş olabilir */
+      }
+      stopTracks();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
 
   const pickSuggestion = (s: string) => {
     setInput(s);
@@ -90,163 +474,325 @@ export default function ChatPanel() {
 
   const isEmpty = messages.length === 0 && !sending;
 
+  const agentActionBtn =
+    "flex items-center gap-1.5 rounded-lg px-2 py-1.5 font-mono text-[10px] uppercase tracking-wider text-slate-500 transition hover:bg-white/[0.06] hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70";
+
   return (
-    <div className="flex h-full min-h-0 flex-col bg-ink-950">
-      {/* Message stream */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {isEmpty ? (
-          <div className="flex min-h-full flex-col items-center justify-center px-6 py-10 text-center">
-            <div className="animate-fade-up flex flex-col items-center">
-              <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-400/30 bg-amber-400/10 text-signal shadow-glow">
-                <DiveMark className="h-9 w-9" />
-              </div>
-              <p className="eyebrow mb-2">SkyDive hazır</p>
-              <h2 className="text-balance text-2xl font-bold tracking-tight text-white">
-                Ne yapmamı istersin?
-              </h2>
-              <p className="mt-2 max-w-md text-pretty text-sm leading-6 text-slate-400">
-                Bir komut yaz ya da aşağıdaki hazır komutlardan birini seç.
-                Ajan önce ekranı gözlemleyip planını canlı panelde gösterir.
-              </p>
-            </div>
+    <div className="flex h-full min-h-0 bg-ink-950">
+      {/* Konuşma listesi */}
+      <aside className="hidden w-52 shrink-0 flex-col border-r border-white/[0.07] bg-ink-900/60 md:flex">
+        <div className="flex items-center gap-2 border-b border-white/[0.07] px-3 py-3">
+          <button
+            type="button"
+            onClick={newConversation}
+            className="btn-ghost flex-1 !px-3 !py-2 text-xs"
+          >
+            <PlusIcon className="h-4 w-4" />
+            Yeni sohbet
+          </button>
+          <button
+            type="button"
+            onClick={exportConversation}
+            disabled={messages.length === 0}
+            aria-label="Sohbeti dışa aktar"
+            title="Sohbeti .md olarak dışa aktar"
+            className="icon-btn disabled:opacity-40"
+          >
+            <DownloadIcon className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+          {store.convs.map((c) => (
             <div
-              className="animate-fade-up mt-7 flex max-w-xl flex-wrap justify-center gap-2"
-              style={{ animationDelay: "90ms" }}
+              key={c.id}
+              className={`group mb-1 flex items-center gap-1 rounded-xl px-2.5 py-2 transition ${
+                c.id === store.activeId
+                  ? "border border-amber-400/30 bg-amber-400/10"
+                  : "border border-transparent hover:bg-white/[0.04]"
+              }`}
             >
-              {SUGGESTIONS.map((s) => (
+              <button
+                type="button"
+                onClick={() => setStore((s) => ({ ...s, activeId: c.id }))}
+                className="min-w-0 flex-1 text-left focus-visible:outline-none"
+                title={c.title}
+              >
+                <span className="block truncate text-[13px] text-slate-200">
+                  {c.title}
+                </span>
+                <span className="mt-0.5 block font-mono text-[10px] text-slate-600">
+                  {c.messages.length} mesaj ·{" "}
+                  {new Date(c.createdAt).toLocaleDateString("tr-TR")}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => deleteConversation(c.id)}
+                aria-label="Sohbeti sil"
+                title="Sohbeti sil"
+                className="shrink-0 rounded-md p-1.5 text-slate-600 opacity-0 transition hover:bg-red-500/10 hover:text-red-300 focus-visible:opacity-100 focus-visible:outline-none group-hover:opacity-100"
+              >
+                <TrashIcon className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+        <p className="border-t border-white/[0.07] px-3 py-2.5 font-mono text-[10px] leading-4 text-slate-600">
+          Ctrl+Shift+N yeni sohbet
+        </p>
+      </aside>
+
+      {/* Ana sütun */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {isEmpty ? (
+            <div className="flex min-h-full flex-col items-center justify-center px-6 py-10 text-center">
+              <div className="animate-fade-up flex flex-col items-center">
+                <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-400/30 bg-amber-400/10 text-signal shadow-glow">
+                  <DiveMark className="h-9 w-9" />
+                </div>
+                <p className="eyebrow mb-2">SkyDive hazır</p>
+                <h2 className="text-balance text-2xl font-bold tracking-tight text-white">
+                  Ne yapmamı istersin?
+                </h2>
+                <p className="mt-2 max-w-md text-pretty text-sm leading-6 text-slate-400">
+                  Bir komut yaz ya da aşağıdaki hazır komutlardan birini seç.
+                  Ajan önce ekranı gözlemleyip planını canlı panelde gösterir.
+                </p>
+              </div>
+              <div
+                className="animate-fade-up mt-7 flex max-w-xl flex-wrap justify-center gap-2"
+                style={{ animationDelay: "90ms" }}
+              >
+                {SUGGESTIONS.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => pickSuggestion(s)}
+                    className="rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-2 text-sm text-slate-300 transition hover:border-amber-400/50 hover:bg-amber-400/10 hover:text-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70"
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="mx-auto w-full max-w-3xl space-y-5 px-5 py-6">
+              {messages.map((msg) => {
+                if (msg.role === "system") {
+                  const isError = msg.content.startsWith("Bağlantı hatası");
+                  return (
+                    <div key={msg.id} className="animate-fade-up flex justify-center">
+                      <p
+                        className={`max-w-[90%] rounded-full border px-3.5 py-1.5 text-center font-mono text-xs ${
+                          isError
+                            ? "border-red-500/30 bg-red-500/10 text-red-300"
+                            : "border-white/10 bg-white/[0.03] text-slate-400"
+                        }`}
+                      >
+                        {msg.content}
+                      </p>
+                    </div>
+                  );
+                }
+                if (msg.role === "user") {
+                  return (
+                    <div key={msg.id} className="animate-fade-up flex flex-col items-end">
+                      <div className="max-w-[82%] rounded-2xl rounded-br-md border border-white/10 bg-ink-700 px-4 py-3 shadow-cockpit">
+                        <p className="whitespace-pre-wrap break-words text-[15px] leading-6 text-slate-100">
+                          {msg.content}
+                        </p>
+                      </div>
+                      <span className="mt-1.5 pr-1 font-mono text-[10px] text-slate-600">
+                        Sen · {formatTime(msg.timestamp)}
+                      </span>
+                    </div>
+                  );
+                }
+                return (
+                  <div key={msg.id} className="animate-fade-up flex gap-3">
+                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-400/30 bg-amber-400/10 text-signal">
+                      <DiveMark className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0 max-w-[85%] flex-1">
+                      <div className="rounded-2xl rounded-tl-md border border-white/[0.08] bg-ink-850 px-4 py-3">
+                        {msg.content ? (
+                          <Markdown text={msg.content} />
+                        ) : (
+                          <div className="flex items-center gap-2 py-1" aria-live="polite">
+                            <span className="typing-dot h-1.5 w-1.5 rounded-full bg-signal" />
+                            <span className="typing-dot h-1.5 w-1.5 rounded-full bg-signal" />
+                            <span className="typing-dot h-1.5 w-1.5 rounded-full bg-signal" />
+                            <span className="ml-1 text-sm text-slate-400">
+                              Ajan yazıyor…
+                            </span>
+                          </div>
+                        )}
+                        {msg.actions && msg.actions.length > 0 && (
+                          <ul className="mt-3 space-y-1 border-t border-white/[0.06] pt-3">
+                            {msg.actions.map((a, i) => (
+                              <li
+                                key={i}
+                                className="break-words font-mono text-xs text-slate-500"
+                              >
+                                <span className="mr-2 text-signal">›</span>
+                                {a}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                      <div className="mt-1.5 flex items-center gap-1 pl-1">
+                        <span className="font-mono text-[10px] text-slate-600">
+                          Ajan · {formatTime(msg.timestamp)}
+                        </span>
+                        {msg.content && !msg.streaming && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void copyMessage(msg)}
+                              className={agentActionBtn}
+                              aria-label="Cevabı kopyala"
+                            >
+                              {copiedId === msg.id ? (
+                                <CheckIcon className="h-3.5 w-3.5 text-emerald-300" />
+                              ) : (
+                                <CopyIcon className="h-3.5 w-3.5" />
+                              )}
+                              {copiedId === msg.id ? "Kopyalandı" : "Kopyala"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => regenerate(msg.id)}
+                              disabled={sending}
+                              className={`${agentActionBtn} disabled:opacity-40`}
+                              aria-label="Cevabı yeniden üret"
+                            >
+                              <RefreshIcon className="h-3.5 w-3.5" />
+                              Yeniden üret
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => exportMessage(msg)}
+                              className={agentActionBtn}
+                              aria-label="Cevabı .md olarak indir"
+                            >
+                              <DownloadIcon className="h-3.5 w-3.5" />
+                              .md indir
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+              <div ref={messagesEndRef} />
+            </div>
+          )}
+        </div>
+
+        {/* Hızlı eylemler + Composer */}
+        <div className="border-t border-white/[0.07] bg-ink-900/80 px-5 pb-4 pt-3">
+          <div className="mx-auto w-full max-w-3xl">
+            <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
+              <span className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-slate-600">
+                <ZapIcon className="h-3.5 w-3.5 text-signal" />
+                Hızlı eylem
+              </span>
+              <button
+                type="button"
+                onClick={() => void quickCapture()}
+                className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70"
+              >
+                📷 Ekran görüntüsü al
+              </button>
+              {[
+                "Sistem bilgilerini göster",
+                "Açık terminal oturumlarını listele",
+                "İndirilenler klasöründeki en son dosyaları göster",
+              ].map((q) => (
                 <button
-                  key={s}
+                  key={q}
                   type="button"
-                  onClick={() => pickSuggestion(s)}
-                  className="rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-2 text-sm text-slate-300 transition hover:border-amber-400/50 hover:bg-amber-400/10 hover:text-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70"
+                  onClick={() => doSend(q)}
+                  disabled={sending}
+                  className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70 disabled:opacity-40"
                 >
-                  {s}
+                  {q}
                 </button>
               ))}
             </div>
-          </div>
-        ) : (
-          <div className="mx-auto w-full max-w-3xl space-y-5 px-5 py-6">
-            {messages.map((msg) => {
-              if (msg.role === "system") {
-                const isError = msg.content.startsWith("Bağlantı hatası");
-                return (
-                  <div key={msg.id} className="animate-fade-up flex justify-center">
-                    <p
-                      className={`rounded-full border px-3.5 py-1.5 font-mono text-xs ${
-                        isError
-                          ? "border-red-500/30 bg-red-500/10 text-red-300"
-                          : "border-white/10 bg-white/[0.03] text-slate-400"
+
+            {voiceError && (
+              <p
+                role="alert"
+                className="mb-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+              >
+                {voiceError}
+              </p>
+            )}
+            {recording && (
+              <p className="mb-2 flex items-center gap-2 font-mono text-[11px] text-red-300">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+                Kaydediliyor… durdurmak için mikrofona tekrar tıkla
+              </p>
+            )}
+
+            <form onSubmit={handleSubmit}>
+              <div className="rounded-2xl border border-white/10 bg-ink-850 transition focus-within:border-amber-400/50 focus-within:ring-2 focus-within:ring-amber-400/20">
+                <label htmlFor="agent-input" className="sr-only">
+                  Ajan komutu
+                </label>
+                <textarea
+                  id="agent-input"
+                  ref={inputRef}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      doSend(input);
+                    }
+                  }}
+                  rows={2}
+                  placeholder="Komut yaz… (ör. Firefox'u aç)"
+                  disabled={sending}
+                  className="w-full resize-none bg-transparent px-4 pb-1 pt-3 text-[15px] leading-6 text-slate-100 placeholder:text-slate-600 focus:outline-none disabled:opacity-60"
+                />
+                <div className="flex items-center justify-between px-3 pb-2.5 pt-1">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void toggleRecording()}
+                      aria-label={recording ? "Kaydı durdur" : "Sesli komut"}
+                      title={recording ? "Kaydı durdur" : "Sesli komut"}
+                      aria-pressed={recording}
+                      className={`flex h-9 w-9 items-center justify-center rounded-xl border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70 ${
+                        recording
+                          ? "border-red-500/50 bg-red-500/15 text-red-300"
+                          : "border-white/10 bg-white/[0.04] text-slate-300 hover:border-amber-400/50 hover:text-amber-200"
                       }`}
                     >
-                      {msg.content}
-                    </p>
-                  </div>
-                );
-              }
-              if (msg.role === "user") {
-                return (
-                  <div key={msg.id} className="animate-fade-up flex flex-col items-end">
-                    <div className="max-w-[82%] rounded-2xl rounded-br-md border border-white/10 bg-ink-700 px-4 py-3 shadow-cockpit">
-                      <p className="whitespace-pre-wrap break-words text-[15px] leading-6 text-slate-100">
-                        {msg.content}
-                      </p>
-                    </div>
-                    <span className="mt-1.5 pr-1 font-mono text-[10px] text-slate-600">
-                      Sen · {formatTime(msg.timestamp)}
+                      <MicIcon className="h-4 w-4" />
+                    </button>
+                    <span className="hidden font-mono text-[10px] uppercase tracking-wider text-slate-600 sm:block">
+                      Enter ↵ gönder · Shift+Enter satır
                     </span>
                   </div>
-                );
-              }
-              return (
-                <div key={msg.id} className="animate-fade-up flex gap-3">
-                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-400/30 bg-amber-400/10 text-signal">
-                    <DiveMark className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0 max-w-[85%]">
-                    <div className="rounded-2xl rounded-tl-md border border-white/[0.08] bg-ink-850 px-4 py-3">
-                      <p className="whitespace-pre-wrap break-words text-[15px] leading-6 text-slate-200">
-                        {msg.content}
-                      </p>
-                      {msg.actions && msg.actions.length > 0 && (
-                        <ul className="mt-3 space-y-1 border-t border-white/[0.06] pt-3">
-                          {msg.actions.map((a, i) => (
-                            <li
-                              key={i}
-                              className="break-words font-mono text-xs text-slate-500"
-                            >
-                              <span className="mr-2 text-signal">›</span>
-                              {a}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                    <span className="mt-1.5 block pl-1 font-mono text-[10px] text-slate-600">
-                      Ajan · {formatTime(msg.timestamp)}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-
-            {sending && (
-              <div className="animate-fade-up flex gap-3" aria-live="polite">
-                <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-400/30 bg-amber-400/10 text-signal">
-                  <DiveMark className="h-5 w-5" />
-                </div>
-                <div className="flex items-center gap-2 rounded-2xl rounded-tl-md border border-white/[0.08] bg-ink-850 px-4 py-3.5">
-                  <span className="typing-dot h-1.5 w-1.5 rounded-full bg-signal" />
-                  <span className="typing-dot h-1.5 w-1.5 rounded-full bg-signal" />
-                  <span className="typing-dot h-1.5 w-1.5 rounded-full bg-signal" />
-                  <span className="ml-2 text-sm text-slate-400">Ajan düşünüyor…</span>
+                  <button
+                    type="submit"
+                    disabled={sending || !input.trim()}
+                    className="btn-signal !px-4 !py-2"
+                  >
+                    {sending ? "Gönderiliyor" : "Gönder"}
+                    <SendIcon className="h-4 w-4" />
+                  </button>
                 </div>
               </div>
-            )}
-            <div ref={messagesEndRef} />
+            </form>
           </div>
-        )}
-      </div>
-
-      {/* Composer */}
-      <div className="border-t border-white/[0.07] bg-ink-900/80 px-5 py-4">
-        <form onSubmit={handleSubmit} className="mx-auto w-full max-w-3xl">
-          <div className="rounded-2xl border border-white/10 bg-ink-850 transition focus-within:border-amber-400/50 focus-within:ring-2 focus-within:ring-amber-400/20">
-            <label htmlFor="agent-input" className="sr-only">
-              Ajan komutu
-            </label>
-            <textarea
-              id="agent-input"
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void doSend(input);
-                }
-              }}
-              rows={2}
-              placeholder="Komut yaz… (ör. Firefox'u aç)"
-              disabled={sending}
-              className="w-full resize-none bg-transparent px-4 pb-1 pt-3 text-[15px] leading-6 text-slate-100 placeholder:text-slate-600 focus:outline-none disabled:opacity-60"
-            />
-            <div className="flex items-center justify-between px-3 pb-2.5 pt-1">
-              <span className="hidden font-mono text-[10px] uppercase tracking-wider text-slate-600 sm:block">
-                Enter ↵ gönder · Shift+Enter satır
-              </span>
-              <span className="sm:hidden" />
-              <button
-                type="submit"
-                disabled={sending || !input.trim()}
-                className="btn-signal !px-4 !py-2"
-              >
-                {sending ? "Gönderiliyor" : "Gönder"}
-                <SendIcon className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        </form>
+        </div>
       </div>
     </div>
   );

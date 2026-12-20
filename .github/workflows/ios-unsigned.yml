@@ -1,0 +1,73 @@
+name: iOS unsigned IPA (sideload)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-unsigned-ipa:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Rust iOS target
+        run: |
+          rustup target add aarch64-apple-ios
+
+      - name: Install frontend deps
+        working-directory: frontend
+        run: npm ci || npm install
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Unsigned xcconfig
+        run: |
+          cat > /tmp/unsigned.xcconfig <<'EOF'
+          CODE_SIGNING_ALLOWED = NO
+          CODE_SIGNING_REQUIRED = NO
+          CODE_SIGN_IDENTITY =
+          DEVELOPMENT_TEAM =
+          EOF
+          echo "XCODE_XCCONFIG_FILE=/tmp/unsigned.xcconfig" >> "$GITHUB_ENV"
+
+      - name: Init iOS project
+        run: cargo tauri ios init || true
+
+      - name: Build (export expected to fail without a team — archive is what matters)
+        run: cargo tauri ios build --ci --export-method debugging || cargo tauri ios build --ci --no-sign || true
+
+      - name: Package unsigned .ipa from archive
+        run: |
+          set -e
+          ARCHIVE=$(find src-tauri/gen/apple -name "*.xcarchive" -type d | head -n 1)
+          echo "Archive: $ARCHIVE"
+          APP=$(find "$ARCHIVE/Products/Applications" -maxdepth 1 -name "*.app" -type d | head -n 1)
+          echo "App: $APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry SkyDive-unsigned.ipa Payload
+          ls -lh SkyDive-unsigned.ipa
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyDive-unsigned-ipa
+          path: SkyDive-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Attach to release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: SkyDive-unsigned.ipa

@@ -1,6 +1,6 @@
 {
   "productName": "SkyDive Linux",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "identifier": "com.skydive.linux",
   "build": {
     "beforeBuildCommand": "npm run build",

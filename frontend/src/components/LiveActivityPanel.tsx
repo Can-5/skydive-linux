@@ -3,6 +3,8 @@ import {
   PermissionRequest,
   respondToPermission,
   onSidecarEvent,
+  getSystemStats,
+  type SystemStats,
 } from "../lib/api";
 import {
   ActivityIcon,
@@ -49,13 +51,50 @@ function StepNode({ status }: { status: StepStatus }) {
   );
 }
 
-export default function LiveActivityPanel() {
+function fmtTemp(v: number | null | undefined): string {
+  return v === null || v === undefined ? "—" : `${Math.round(v)}°C`;
+}
+
+function fmtUptime(s: number | null | undefined): string {
+  if (!s) return "—";
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return d > 0 ? `${d}g ${h}sa` : h > 0 ? `${h}sa ${m}dk` : `${m}dk`;
+}
+
+export default function LiveActivityPanel({
+  captures = [],
+  onSelectCapture,
+  onOpenGuide,
+}: {
+  captures?: string[];
+  onSelectCapture?: (src: string) => void;
+  onOpenGuide?: () => void;
+}) {
   const [currentTask, setCurrentTask] = useState<string | null>(null);
   const [steps, setSteps] = useState<ActivityStep[]>([]);
   const [terminalOutput, setTerminalOutput] = useState<string[]>([]);
   const [permissionRequests, setPermissionRequests] = useState<PermissionRequest[]>([]);
   const [respondingId, setRespondingId] = useState<string | null>(null);
+  const [stats, setStats] = useState<SystemStats | null>(null);
   const terminalEndRef = useRef<HTMLDivElement>(null);
+
+  // Sistem istatistikleri: 5 saniyede bir tazelenir; hata olursa son değer korunur.
+  useEffect(() => {
+    let alive = true;
+    const poll = () => {
+      void getSystemStats().then((s) => {
+        if (alive && s) setStats(s);
+      });
+    };
+    poll();
+    const id = setInterval(poll, 5000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, []);
 
   useEffect(() => {
     terminalEndRef.current?.scrollIntoView({ block: "end" });
@@ -237,6 +276,125 @@ export default function LiveActivityPanel() {
             </div>
           )}
         </section>
+
+        {/* Sistem durumu */}
+        <section aria-label="Sistem durumu">
+          <h3 className="eyebrow mb-3">Sistem</h3>
+          <div className="space-y-3 rounded-xl border border-white/10 bg-black/30 p-3.5">
+            <div>
+              <div className="mb-1 flex items-center justify-between text-xs">
+                <span className="text-slate-400">RAM</span>
+                <span className="font-mono tabular-nums text-slate-300">
+                  {stats
+                    ? `%${stats.ram_pct} · ${stats.ram_used_gb}/${stats.ram_total_gb} GB`
+                    : "—"}
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.07]">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    (stats?.ram_pct ?? 0) >= 80
+                      ? "bg-red-400"
+                      : (stats?.ram_pct ?? 0) >= 60
+                        ? "bg-amber-400"
+                        : "bg-emerald-400"
+                  }`}
+                  style={{ width: `${Math.min(100, stats?.ram_pct ?? 0)}%` }}
+                />
+              </div>
+            </div>
+            <div>
+              <div className="mb-1 flex items-center justify-between text-xs">
+                <span className="text-slate-400">CPU</span>
+                <span className="font-mono tabular-nums text-slate-300">
+                  {stats ? `%${stats.cpu_pct}` : "—"}
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.07]">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    (stats?.cpu_pct ?? 0) >= 80
+                      ? "bg-red-400"
+                      : (stats?.cpu_pct ?? 0) >= 60
+                        ? "bg-amber-400"
+                        : "bg-emerald-400"
+                  }`}
+                  style={{ width: `${Math.min(100, stats?.cpu_pct ?? 0)}%` }}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-2 border-t border-white/[0.06] pt-3 text-center">
+              <div>
+                <p className="font-mono text-sm tabular-nums text-slate-200">
+                  {fmtTemp(stats?.cpu_temp_c)}
+                </p>
+                <p className="mt-0.5 text-[10px] uppercase tracking-wider text-slate-600">
+                  CPU sıcaklığı
+                </p>
+              </div>
+              <div>
+                <p className="font-mono text-sm tabular-nums text-slate-200">
+                  {fmtTemp(stats?.gpu_temp_c)}
+                </p>
+                <p className="mt-0.5 text-[10px] uppercase tracking-wider text-slate-600">
+                  GPU sıcaklığı
+                </p>
+              </div>
+              <div>
+                <p className="font-mono text-sm tabular-nums text-slate-200">
+                  {fmtUptime(stats?.uptime_s)}
+                </p>
+                <p className="mt-0.5 text-[10px] uppercase tracking-wider text-slate-600">
+                  Çalışma süresi
+                </p>
+              </div>
+            </div>
+            {!stats && (
+              <p className="text-[11px] leading-4 text-slate-600">
+                İstatistik alınamadı — uygulama native (Tauri) modda
+                çalışınca dolar.
+              </p>
+            )}
+            {onOpenGuide && (
+              <button
+                type="button"
+                onClick={onOpenGuide}
+                className="text-[11px] font-medium text-signal underline decoration-amber-400/40 underline-offset-2 transition hover:text-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70"
+              >
+                Sidecar kurulum rehberi →
+              </button>
+            )}
+          </div>
+        </section>
+
+        {/* Ekran görüntüleri galerisi */}
+        {captures.length > 0 && (
+          <section aria-label="Ekran görüntüleri">
+            <h3 className="eyebrow mb-3 flex items-center gap-2">
+              Galeri
+              <span className="rounded-full bg-white/[0.07] px-2 py-0.5 font-mono text-[10px] font-bold text-slate-400">
+                {captures.length}
+              </span>
+            </h3>
+            <div className="grid grid-cols-3 gap-2">
+              {captures.map((src, i) => (
+                <button
+                  key={`${src.slice(0, 32)}-${i}`}
+                  type="button"
+                  onClick={() => onSelectCapture?.(src)}
+                  aria-label={`Ekran görüntüsünü aç ${i + 1}`}
+                  className="overflow-hidden rounded-lg border border-white/10 transition hover:border-amber-400/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70"
+                >
+                  <img
+                    src={src}
+                    alt={`Ekran görüntüsü ${i + 1}`}
+                    className="aspect-video w-full object-cover"
+                  />
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Steps timeline */}
         <section aria-label="Görev adımları">

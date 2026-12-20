@@ -184,6 +184,9 @@ export interface ModelSettings {
   model: string;
   has_api_key: boolean;
   api_key_hint: string;
+  temperature: number;
+  max_tokens: number;
+  system_prompt: string;
 }
 
 export interface SaveModelSettingsInput {
@@ -191,6 +194,9 @@ export interface SaveModelSettingsInput {
   model: string;
   /** Omit to keep the stored key, pass "" to clear it. */
   apiKey?: string;
+  temperature?: number;
+  maxTokens?: number;
+  systemPrompt?: string;
 }
 
 export interface TestConnectionResult {
@@ -213,8 +219,65 @@ export async function saveModelSettings(
       baseUrl: input.baseUrl,
       model: input.model,
       apiKey: input.apiKey ?? null,
+      temperature: input.temperature ?? null,
+      maxTokens: input.maxTokens ?? null,
+      systemPrompt: input.systemPrompt ?? null,
     },
   });
+}
+
+// --- v0.2.0: sistem istatistikleri, dosya gezgini, ses, streaming ---
+
+export interface SystemStats {
+  ram_used_gb: number;
+  ram_total_gb: number;
+  ram_pct: number;
+  cpu_pct: number;
+  cpu_temp_c: number | null;
+  gpu_temp_c: number | null;
+  uptime_s: number;
+}
+
+/** Anlık sistem istatistikleri; hata olursa null (UI '—' gösterir). */
+export async function getSystemStats(): Promise<SystemStats | null> {
+  try {
+    return await invoke<SystemStats>("get_system_stats");
+  } catch {
+    return null;
+  }
+}
+
+export interface DirEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+}
+
+/** Ev dizini içindeki klasörü listeler (Rust tarafında kısıtlı). */
+export async function listDirectory(path?: string): Promise<DirEntry[]> {
+  return invoke<DirEntry[]>("list_directory", { path: path ?? null });
+}
+
+/** base64 ses verisini sidecar STT ile metne çevirir. */
+export async function transcribeAudio(
+  audioBase64: string,
+  mime?: string
+): Promise<string> {
+  return invoke<string>("transcribe_audio", {
+    audioBase64,
+    mime: mime ?? null,
+  });
+}
+
+/** Model streaming token olaylarına (`model-token`) abone olur. */
+export async function onModelToken(
+  handler: (token: string) => void
+): Promise<() => void> {
+  const unlisten = await listen<string>("model-token", (e: Event<string>) =>
+    handler(e.payload)
+  );
+  return unlisten;
 }
 
 /** Test a model endpoint (GET {baseUrl}/models) without saving first.

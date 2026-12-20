@@ -34,6 +34,9 @@ fn main() {
             get_model_settings,
             set_model_settings,
             test_model_connection,
+            get_system_stats,
+            list_directory,
+            transcribe_audio,
         ])
         .setup(|app| {
             let window = app.get_webview_window("main").unwrap();

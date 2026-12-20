@@ -10,6 +10,9 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 import base64
 import logging
+import shutil
+import subprocess
+import tempfile
 import uvicorn
 
 from vision import VisionPipeline
@@ -33,6 +36,56 @@ _stt = STT()
 _packages = PackageManager(dry_run=True)
 
 
+def _capture_screen(quality: int = 80) -> dict:
+    """Gerçek ekran görüntüsü: grim (Wayland) -> PIL ile JPEG'e çevir.
+
+    grim yoksa veya başarısız olursa Türkçe hata döner; asla exception fırlatmaz.
+    """
+    grim = shutil.which("grim")
+    if not grim:
+        return {
+            "action": "capture_screen",
+            "success": False,
+            "error": "Ekran yakalama kullanılamıyor: grim bulunamadı. Kurulum: sudo dnf install grim",
+        }
+    png_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+            png_path = tmp.name
+        proc = subprocess.run(
+            [grim, png_path], capture_output=True, timeout=10, text=True
+        )
+        if proc.returncode != 0 or not png_path:
+            return {
+                "action": "capture_screen",
+                "success": False,
+                "error": f"Ekran yakalama kullanılamıyor: grim başarısız oldu ({(proc.stderr or '').strip()[:200]})",
+            }
+        from PIL import Image
+        import io
+
+        with Image.open(png_path) as img:
+            rgb = img.convert("RGB")
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=max(1, min(100, quality)))
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        return {"action": "capture_screen", "success": True, "image_b64": b64}
+    except Exception as exc:  # noqa: BLE001 - sidecar asla çökmemeli
+        return {
+            "action": "capture_screen",
+            "success": False,
+            "error": f"Ekran yakalama kullanılamıyor: {exc}",
+        }
+    finally:
+        if png_path:
+            try:
+                import os
+
+                os.unlink(png_path)
+            except OSError:
+                pass
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "stt_available": _stt.is_available(), "browser_available": _browser.is_available()}
@@ -46,7 +99,7 @@ async def websocket_endpoint(websocket: WebSocket):
         while True:
             data = await websocket.receive_json()
             action = data.get("action", "")
-            params = data.get("params", {})
+            params = data.get("params") or data.get("payload") or {}
             result = {"action": action, "success": False, "error": "unknown action"}
 
             try:
@@ -54,6 +107,8 @@ async def websocket_endpoint(websocket: WebSocket):
                     result = {"action": "ping", "success": True, "pong": True}
                 elif action == "health":
                     result = {"action": "health", "success": True, "status": "ok"}
+                elif action == "capture_screen":
+                    result = _capture_screen(int(params.get("quality", 80)))
 
                 # --- Vision ---
                 elif action == "vision.observe":
@@ -217,7 +272,15 @@ async def websocket_endpoint(websocket: WebSocket):
                 logger.exception("action %s failed", action)
                 result = {"action": action, "success": False, "error": str(exc)}
 
-            await websocket.send_json(result)
+            await websocket.send_json(
+                {
+                    "action": result.get("action", action),
+                    "request_id": data.get("request_id"),
+                    "success": bool(result.get("success", False)),
+                    "data": result,
+                    "error": result.get("error"),
+                }
+            )
     except WebSocketDisconnect:
         logger.info("WebSocket disconnected")
 

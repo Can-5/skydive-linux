@@ -119,11 +119,16 @@ impl SidecarWsBridge {
     /// Send a message to the sidecar and wait for a response.
     pub async fn send_and_wait(
         &self,
-        message: SidecarMessage,
+        mut message: SidecarMessage,
         timeout_secs: u64,
     ) -> Result<SidecarResponse, String> {
         let (response_tx, mut response_rx) = mpsc::unbounded_channel();
-        let request_id = message.request_id.clone().unwrap_or_default();
+        let request_id = message
+            .request_id
+            .clone()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        message.request_id = Some(request_id.clone());
 
         {
             let mut pending = self.pending.write().await;

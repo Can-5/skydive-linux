@@ -7,17 +7,50 @@ import {
   type TestConnectionResult,
 } from "../lib/api";
 
-type PresetId = "openai" | "nvidia" | "ollama" | "custom";
+type PresetId =
+  | "openai"
+  | "nvidia"
+  | "groq"
+  | "openrouter"
+  | "deepseek"
+  | "mistral"
+  | "ollama"
+  | "lmstudio"
+  | "custom";
 
 const PRESETS: Record<
   PresetId,
   { label: string; baseUrl: string; model: string; hint: string }
 > = {
   openai: {
-    label: "OpenAI (veya uyumlu API)",
+    label: "OpenAI",
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-4o-mini",
-    hint: "OpenAI; OpenRouter, Groq gibi OpenAI uyumlu servisler de bu şablonla çalışır, Base URL'yi değiştirmen yeterli.",
+    hint: "OpenAI API'si. Anahtarın platform.openai.com üzerinden alınır (sk-... ile başlar).",
+  },
+  groq: {
+    label: "Groq",
+    baseUrl: "https://api.groq.com/openai/v1",
+    model: "llama-3.3-70b-versatile",
+    hint: "Groq hızlı çıkarım API'si. Anahtar: console.groq.com (gsk_... ile başlar).",
+  },
+  openrouter: {
+    label: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "openai/gpt-4o-mini",
+    hint: "Tek anahtarla birçok model. Anahtar: openrouter.ai (sk-or-... ile başlar). Model alanına sağlayıcı/model yazılır, örn. anthropic/claude-sonnet-4.",
+  },
+  deepseek: {
+    label: "DeepSeek",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+    hint: "DeepSeek API'si (ucuz ve güçlü). Anahtar: platform.deepseek.com.",
+  },
+  mistral: {
+    label: "Mistral AI",
+    baseUrl: "https://api.mistral.ai/v1",
+    model: "mistral-small-latest",
+    hint: "Mistral AI API'si. Anahtar: console.mistral.ai.",
   },
   nvidia: {
     label: "NVIDIA (NIM)",
@@ -31,17 +64,28 @@ const PRESETS: Record<
     model: "llama3.1",
     hint: "Yerel Ollama. Önce `ollama serve` çalıştırmalısın; API anahtarı gerekmez.",
   },
+  lmstudio: {
+    label: "LM Studio (yerel)",
+    baseUrl: "http://127.0.0.1:1234/v1",
+    model: "yerel-model",
+    hint: "LM Studio'yu başlatıp yerel sunucuyu aç (Server sekmesi → Start Server). Model alanına yüklediğin modelin adını yaz.",
+  },
   custom: {
     label: "Özel endpoint",
     baseUrl: "",
     model: "",
-    hint: "OpenAI uyumlu herhangi bir endpoint. LM Studio için: http://127.0.0.1:1234/v1",
+    hint: "OpenAI uyumlu herhangi bir endpoint. Base URL, model ve anahtarı kendin yaz.",
   },
 };
 
 function inferPreset(baseUrl: string): PresetId {
   if (baseUrl.startsWith("https://api.openai.com")) return "openai";
+  if (baseUrl.includes("groq")) return "groq";
+  if (baseUrl.includes("openrouter")) return "openrouter";
+  if (baseUrl.includes("deepseek")) return "deepseek";
+  if (baseUrl.includes("mistral")) return "mistral";
   if (baseUrl.includes("nvidia")) return "nvidia";
+  if (baseUrl.includes("1234")) return "lmstudio";
   if (baseUrl.includes("11434")) return "ollama";
   return "custom";
 }
@@ -58,6 +102,9 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
   const [clearKey, setClearKey] = useState(false);
   const [hasApiKey, setHasApiKey] = useState(false);
   const [apiKeyHint, setApiKeyHint] = useState("");
+  const [temperature, setTemperature] = useState(0.7);
+  const [maxTokens, setMaxTokens] = useState(1024);
+  const [systemPrompt, setSystemPrompt] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -83,6 +130,9 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
         setPreset(inferPreset(s.base_url));
         setHasApiKey(s.has_api_key);
         setApiKeyHint(s.api_key_hint);
+        setTemperature(typeof s.temperature === "number" ? s.temperature : 0.7);
+        setMaxTokens(typeof s.max_tokens === "number" && s.max_tokens > 0 ? s.max_tokens : 1024);
+        setSystemPrompt(s.system_prompt ?? "");
       })
       .catch(() => {
         // Running outside Tauri (browser preview) — keep preset defaults.
@@ -134,9 +184,17 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
         baseUrl,
         model,
         apiKey: clearKey ? "" : apiKey || undefined,
+        temperature,
+        maxTokens,
+        systemPrompt,
       });
       setHasApiKey(saved.has_api_key);
       setApiKeyHint(saved.api_key_hint);
+      setTemperature(typeof saved.temperature === "number" ? saved.temperature : temperature);
+      setMaxTokens(
+        typeof saved.max_tokens === "number" && saved.max_tokens > 0 ? saved.max_tokens : maxTokens,
+      );
+      setSystemPrompt(saved.system_prompt ?? systemPrompt);
       setApiKey("");
       setClearKey(false);
       setSaveMsg("Ayarlar kaydedildi. Sohbet artık bu modele bağlanacak.");
@@ -283,6 +341,68 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
                     Kayıtlı anahtarı sil
                   </label>
                 )}
+              </div>
+            </div>
+
+            {/* Model parametreleri */}
+            <div className="space-y-4 rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
+              <p className="eyebrow">Model parametreleri</p>
+              <div>
+                <div className="flex items-center justify-between">
+                  <label htmlFor="sp-temperature" className="field-label !mb-0">
+                    Sıcaklık (temperature)
+                  </label>
+                  <span className="font-mono text-xs tabular-nums text-amber-200">
+                    {temperature.toFixed(1)}
+                  </span>
+                </div>
+                <input
+                  id="sp-temperature"
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  value={temperature}
+                  onChange={(e) => setTemperature(Number(e.target.value))}
+                  disabled={busy}
+                  className="mt-2 w-full accent-amber-400"
+                  aria-valuetext={temperature.toFixed(1)}
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  0 = tutarlı/odaklı, 1 = dengeli, 2 = çok yaratıcı (tüm modellerde destek dışı bırakılabilir).
+                </p>
+              </div>
+              <div>
+                <label htmlFor="sp-max-tokens" className="field-label">
+                  Maks. cevap tokenı
+                </label>
+                <input
+                  id="sp-max-tokens"
+                  type="number"
+                  min={1}
+                  max={32000}
+                  step={64}
+                  value={maxTokens}
+                  onChange={(e) => setMaxTokens(Number(e.target.value))}
+                  disabled={busy}
+                  className="field-input font-mono text-xs tabular-nums"
+                  autoComplete="off"
+                />
+              </div>
+              <div>
+                <label htmlFor="sp-system-prompt" className="field-label">
+                  Sistem istemi
+                </label>
+                <textarea
+                  id="sp-system-prompt"
+                  rows={3}
+                  value={systemPrompt}
+                  onChange={(e) => setSystemPrompt(e.target.value)}
+                  disabled={busy}
+                  className="field-input resize-y text-xs leading-relaxed"
+                  placeholder="Boş bırakırsan varsayılan Türkçe masaüstü ajanı istemi kullanılır."
+                  spellCheck={false}
+                />
               </div>
             </div>
 

@@ -1,8 +1,20 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import ChatPanel from "./components/ChatPanel";
 import LiveActivityPanel from "./components/LiveActivityPanel";
 import SettingsPanel from "./components/SettingsPanel";
-import { AlertIcon, CameraIcon, DiveMark, GearIcon, SpinnerIcon, XIcon } from "./components/icons";
+import FilesPanel from "./components/FilesPanel";
+import {
+  AlertIcon,
+  CameraIcon,
+  CheckIcon,
+  DiveMark,
+  FolderIcon,
+  GearIcon,
+  HelpIcon,
+  SpinnerIcon,
+  TerminalIcon,
+  XIcon,
+} from "./components/icons";
 import {
   getPermissionLevel,
   setPermissionLevel,
@@ -11,7 +23,7 @@ import {
   type PermissionLevel,
 } from "./lib/api";
 
-const APP_VERSION = "0.1.4";
+const APP_VERSION = "0.2.0";
 
 const LEVEL_META: Record<
   PermissionLevel,
@@ -43,6 +55,33 @@ function App() {
   const [capturing, setCapturing] = useState(false);
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [captures, setCaptures] = useState<string[]>([]);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [toasts, setToasts] = useState<
+    Array<{ id: string; message: string; kind: "info" | "error" }>
+  >([]);
+  const [insertRequest, setInsertRequest] = useState<{
+    text: string;
+    nonce: number;
+  } | null>(null);
+  const [newChatNonce, setNewChatNonce] = useState(0);
+
+  const notify = (message: string, kind: "info" | "error" = "info") => {
+    const id = crypto.randomUUID();
+    setToasts((t) => [...t.slice(-3), { id, message, kind }]);
+    setTimeout(
+      () => setToasts((t) => t.filter((x) => x.id !== id)),
+      4500
+    );
+  };
+
+  const addCapture = (b64: string): string => {
+    const src = `data:image/jpeg;base64,${b64}`;
+    setCaptures((prev) => [src, ...prev].slice(0, 20));
+    return src;
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -111,7 +150,7 @@ function App() {
     try {
       const result = await captureScreen();
       if (result.imageBase64) {
-        setScreenshot(`data:image/jpeg;base64,${result.imageBase64}`);
+        setScreenshot(addCapture(result.imageBase64));
       } else {
         setCaptureError(
           "Ekran görüntüsü boş döndü — sidecar'ın bağlı olduğundan emin olun."
@@ -123,6 +162,61 @@ function App() {
       );
     } finally {
       setCapturing(false);
+    }
+  };
+
+  const handleCaptureRef = useRef(handleCapture);
+  handleCaptureRef.current = handleCapture;
+
+  // Klavye kısayolları: Ctrl+K dosya gezgini, Ctrl+, ayarlar,
+  // Ctrl+Alt+S ekran görüntüsü, Ctrl+Shift+N yeni sohbet, ? yardım.
+  useEffect(() => {
+    const isTyping = (t: EventTarget | null) =>
+      t instanceof HTMLInputElement ||
+      t instanceof HTMLTextAreaElement ||
+      (t instanceof HTMLElement && t.isContentEditable);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setHelpOpen(false);
+        setGuideOpen(false);
+        setFilesOpen(false);
+        return;
+      }
+      const mod = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (mod && k === "k") {
+        e.preventDefault();
+        setFilesOpen(true);
+      } else if (mod && e.altKey && k === "s") {
+        e.preventDefault();
+        void handleCaptureRef.current();
+      } else if (mod && e.shiftKey && k === "n") {
+        e.preventDefault();
+        setNewChatNonce((n) => n + 1);
+      } else if (mod && e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen(true);
+      } else if (e.key === "?" && !isTyping(e.target)) {
+        e.preventDefault();
+        setHelpOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const insertIntoComposer = (path: string) => {
+    setInsertRequest({ text: path, nonce: Date.now() });
+    setFilesOpen(false);
+    notify("Yol komut satırına eklendi");
+  };
+
+  const copyText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify("Komut kopyalandı");
+    } catch {
+      notify("Pano kullanılamıyor", "error");
     }
   };
 
@@ -187,9 +281,29 @@ function App() {
 
           <button
             type="button"
+            onClick={() => setFilesOpen(true)}
+            aria-label="Dosya gezgini"
+            title="Dosya gezgini (Ctrl+K)"
+            className="icon-btn"
+          >
+            <FolderIcon className="h-[18px] w-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            aria-label="Klavye kısayolları"
+            title="Klavye kısayolları (?)"
+            className="icon-btn"
+          >
+            <HelpIcon className="h-[18px] w-[18px]" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label="Ayarlar"
-            title="Ayarlar — model bağlantısı"
+            title="Ayarlar (Ctrl+,)"
             className="icon-btn"
           >
             <GearIcon className="h-[18px] w-[18px]" />
@@ -237,13 +351,22 @@ function App() {
       {/* Workspace */}
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section className="min-h-0 min-w-0 flex-1" aria-label="Ajan sohbeti">
-          <ChatPanel />
+          <ChatPanel
+            onCapture={addCapture}
+            notify={notify}
+            insertRequest={insertRequest}
+            newChatNonce={newChatNonce}
+          />
         </section>
         <aside
           className="h-[38%] w-full shrink-0 border-t border-white/[0.07] lg:h-auto lg:w-[380px] lg:border-l lg:border-t-0"
           aria-label="Canlı etkinlik paneli"
         >
-          <LiveActivityPanel />
+          <LiveActivityPanel
+            captures={captures}
+            onSelectCapture={(src) => setScreenshot(src)}
+            onOpenGuide={() => setGuideOpen(true)}
+          />
         </aside>
       </main>
 
@@ -301,6 +424,181 @@ function App() {
             Kapatmak için Esc veya dışarı tıkla
           </p>
         </div>
+      )}
+
+      {/* Toasts */}
+      <div
+        className="pointer-events-none fixed bottom-12 right-4 z-[70] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2"
+        aria-live="polite"
+      >
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className={`animate-fade-up pointer-events-auto flex items-start gap-2.5 rounded-xl border px-3.5 py-3 shadow-cockpit ${
+              t.kind === "error"
+                ? "border-red-500/40 bg-ink-900 text-red-200"
+                : "border-emerald-500/35 bg-ink-900 text-slate-200"
+            }`}
+          >
+            {t.kind === "error" ? (
+              <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+            ) : (
+              <CheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+            )}
+            <p className="min-w-0 flex-1 break-words text-sm leading-5">
+              {t.message}
+            </p>
+            <button
+              type="button"
+              onClick={() =>
+                setToasts((prev) => prev.filter((x) => x.id !== t.id))
+              }
+              aria-label="Bildirimi kapat"
+              className="shrink-0 rounded-md p-1 text-slate-500 transition hover:bg-white/10 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70"
+            >
+              <XIcon className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {/* Yardım / kısayollar modalı */}
+      {helpOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Klavye kısayolları"
+          onClick={() => setHelpOpen(false)}
+        >
+          <div
+            className="animate-modal-in w-full max-w-md overflow-hidden rounded-2xl border border-white/10 bg-ink-900 shadow-cockpit"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex h-14 items-center justify-between border-b border-white/[0.07] px-5">
+              <p className="eyebrow flex items-center gap-2">
+                <HelpIcon className="h-4 w-4 text-signal" />
+                Klavye Kısayolları
+              </p>
+              <button
+                type="button"
+                onClick={() => setHelpOpen(false)}
+                aria-label="Yardımı kapat"
+                className="icon-btn"
+              >
+                <XIcon className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-2.5 px-5 py-4">
+              {[
+                ["Ctrl + K", "Dosya gezgini"],
+                ["Ctrl + ,", "Ayarlar (model bağlantısı)"],
+                ["Ctrl + Alt + S", "Ekran görüntüsü al"],
+                ["Ctrl + Shift + N", "Yeni sohbet"],
+                ["?", "Bu yardım"],
+                ["Enter", "Komutu gönder"],
+                ["Shift + Enter", "Satır atla"],
+                ["Esc", "Paneli kapat"],
+              ].map(([kbd, desc]) => (
+                <div key={kbd} className="flex items-center justify-between gap-3">
+                  <span className="text-sm text-slate-300">{desc}</span>
+                  <kbd className="rounded-md border border-white/15 bg-white/[0.06] px-2 py-1 font-mono text-[11px] text-amber-100">
+                    {kbd}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Sidecar kurulum rehberi */}
+      {guideOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Sidecar kurulum rehberi"
+          onClick={() => setGuideOpen(false)}
+        >
+          <div
+            className="animate-modal-in flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-ink-900 shadow-cockpit"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/[0.07] px-5">
+              <p className="eyebrow flex items-center gap-2">
+                <TerminalIcon className="h-4 w-4 text-signal" />
+                Sidecar Kurulum Rehberi
+              </p>
+              <button
+                type="button"
+                onClick={() => setGuideOpen(false)}
+                aria-label="Rehberi kapat"
+                className="icon-btn"
+              >
+                <XIcon className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              <p className="mb-4 text-sm leading-6 text-slate-300">
+                Sohbet, Ayarlar'da bir model bağlıysa <strong className="text-white">sidecar olmadan</strong> çalışır.
+                Masaüstü eylemleri (tıklama, terminal, ekran görüntüsü, sesli giriş)
+                için Python sidecar'ın kurulu olması gerekir. Aşağıdaki komutlar
+                <code className="mx-1 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[0.85em] text-amber-100">scripts/install-sidecar.sh</code>
+                tarafından hazırlanır (venv: <code className="mx-1 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[0.85em] text-amber-100">~/.local/share/skydive-linux/venv</code>):
+              </p>
+              {[
+                {
+                  label: "1 · Proje klasörüne git",
+                  cmd: 'cd ~/Belgeler/"Varsayılan Proje"/skydive-linux',
+                },
+                {
+                  label: "2 · Sidecar kurulumunu çalıştır (bir kez)",
+                  cmd: "bash scripts/install-sidecar.sh",
+                },
+                {
+                  label: "3 · Kullanıcı servisi olarak başlat",
+                  cmd: "systemctl --user enable --now skydive-sidecar",
+                },
+                {
+                  label: "4 · Sağlık kontrolü",
+                  cmd: "curl -s http://127.0.0.1:8765/health",
+                },
+              ].map((step) => (
+                <div key={step.label} className="mb-3">
+                  <p className="mb-1.5 text-xs font-medium text-slate-400">
+                    {step.label}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-lg border border-white/10 bg-black/40 px-3 py-2.5 font-mono text-[13px] text-slate-200">
+                      {step.cmd}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void copyText(step.cmd)}
+                      className="btn-ghost shrink-0 !px-3 !py-2 text-xs"
+                    >
+                      Kopyala
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <p className="mt-2 text-xs leading-5 text-slate-500">
+                Ekran görüntüsü için ayrıca <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-slate-300">grim</code> gerekir
+                (Fedora: <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-slate-300">sudo dnf install grim</code>).
+                Servisi durdurmak için: <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-slate-300">systemctl --user stop skydive-sidecar</code>
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Dosya gezgini */}
+      {filesOpen && (
+        <FilesPanel
+          onInsert={insertIntoComposer}
+          onClose={() => setFilesOpen(false)}
+        />
       )}
 
       {/* Settings modal */}

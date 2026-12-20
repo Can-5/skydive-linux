@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::State;
+use tauri::{Emitter, State};
 
 use crate::permission::{PermissionLevel, PermissionManager};
 use crate::settings::{normalize_base_url, AppSettings, ModelSettingsState, ModelSettingsView};
@@ -145,6 +146,9 @@ pub struct SaveModelSettingsRequest {
     pub base_url: String,
     pub model: String,
     pub api_key: Option<String>,
+    pub temperature: Option<f64>,
+    pub max_tokens: Option<u32>,
+    pub system_prompt: Option<String>,
 }
 
 /// Request to test a model connection. Empty fields fall back to the
@@ -181,9 +185,14 @@ pub async fn set_model_settings(
     settings_state: State<'_, ModelSettingsState>,
     req: SaveModelSettingsRequest,
 ) -> Result<ModelSettingsView, String> {
-    let updated = settings_state
-        .inner()
-        .update(&req.base_url, &req.model, req.api_key.as_deref())?;
+    let updated = settings_state.inner().update(
+        &req.base_url,
+        &req.model,
+        req.api_key.as_deref(),
+        req.temperature,
+        req.max_tokens,
+        req.system_prompt.as_deref(),
+    )?;
     Ok(ModelSettingsView::from(&updated))
 }
 
@@ -289,23 +298,51 @@ pub async fn test_model_connection(
     })
 }
 
-/// Call an OpenAI-compatible chat completions endpoint and return the
-/// assistant's reply text.
-async fn model_chat(settings: &AppSettings, user_message: &str) -> Result<String, String> {
+/// Extract the text delta from one SSE line (`data: {...}`). Returns
+/// `None` for the `[DONE]` marker, non-data lines and malformed JSON.
+pub fn parse_sse_delta(line: &str) -> Option<String> {
+    let payload = line.trim().strip_prefix("data:")?.trim();
+    if payload.is_empty() || payload == "[DONE]" {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(payload).ok()?;
+    v.get("choices")?
+        .as_array()?
+        .first()?
+        .get("delta")?
+        .get("content")?
+        .as_str()
+        .map(|s| s.to_string())
+}
+
+/// Call an OpenAI-compatible chat completions endpoint with streaming,
+/// forwarding each text delta to the frontend as a `model-token` event.
+/// Returns the fully accumulated reply text. If the server ignores the
+/// stream flag and returns a single JSON body, that is parsed instead.
+async fn model_chat_stream(
+    app: &tauri::AppHandle,
+    settings: &AppSettings,
+    user_message: &str,
+) -> Result<String, String> {
+    use futures_util::StreamExt;
+
     let url = format!(
         "{}/chat/completions",
         normalize_base_url(&settings.base_url)
     );
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
+        .timeout(Duration::from_secs(120))
         .build()
         .map_err(|e| format!("HTTP istemcisi kurulamadı: {e}"))?;
     let mut request = client.post(&url).json(&serde_json::json!({
         "model": settings.model,
+        "stream": true,
+        "temperature": settings.effective_temperature(),
+        "max_tokens": settings.effective_max_tokens(),
         "messages": [
             {
                 "role": "system",
-                "content": "Sen SkyDive Linux masaüstü ajansın. Kısa, net ve faydalı cevaplar ver. Kullanıcı Türkçe yazıyorsa Türkçe cevap ver."
+                "content": settings.effective_system_prompt()
             },
             {"role": "user", "content": user_message}
         ]
@@ -325,24 +362,58 @@ async fn model_chat(settings: &AppSettings, user_message: &str) -> Result<String
             snippet(&body, 300)
         ));
     }
-    let value: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|e| format!("Model cevabı okunamadı: {e}"))?;
-    value
-        .get("choices")
-        .and_then(|c| c.as_array())
-        .and_then(|a| a.first())
-        .and_then(|c| c.get("message"))
-        .and_then(|m| m.get("content"))
-        .and_then(|c| c.as_str())
-        .map(|s| s.to_string())
-        .ok_or_else(|| {
-            format!(
-                "Model cevabı parse edilemedi: {}",
-                snippet(&value.to_string(), 300)
-            )
-        })
+
+    let mut stream = response.bytes_stream();
+    let mut buffer = String::new();
+    let mut raw_all = String::new();
+    let mut full = String::new();
+    let mut saw_delta = false;
+    while let Some(chunk) = stream.next().await {
+        let chunk = match chunk {
+            Ok(c) => c,
+            Err(_) => break,
+        };
+        let text = String::from_utf8_lossy(&chunk);
+        raw_all.push_str(&text);
+        buffer.push_str(&text);
+        while let Some(idx) = buffer.find('\n') {
+            let line = buffer[..idx].trim_end().to_string();
+            buffer.drain(..=idx);
+            if let Some(delta) = parse_sse_delta(&line) {
+                saw_delta = true;
+                full.push_str(&delta);
+                let _ = app.emit("model-token", delta);
+            }
+        }
+    }
+    if let Some(delta) = parse_sse_delta(&buffer) {
+        saw_delta = true;
+        full.push_str(&delta);
+        let _ = app.emit("model-token", delta);
+    }
+    if saw_delta && !full.is_empty() {
+        return Ok(full);
+    }
+    // Fallback: server ignored `stream: true` and sent one JSON body.
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw_all) {
+        if let Some(content) = v
+            .get("choices")
+            .and_then(|c| c.as_array())
+            .and_then(|a| a.first())
+            .and_then(|c| c.get("message"))
+            .and_then(|m| m.get("content"))
+            .and_then(|c| c.as_str())
+        {
+            return Ok(content.to_string());
+        }
+    }
+    if !full.is_empty() {
+        return Ok(full);
+    }
+    Err(format!(
+        "Model cevabı parse edilemedi: {}",
+        snippet(&raw_all, 300)
+    ))
 }
 
 /// Tauri command: capture the screen via sidecar WebSocket.
@@ -360,10 +431,27 @@ pub async fn capture_screen(
 
     let response = sidecar_bridge.inner().send_and_wait(message, 10).await?;
 
+    // Sidecar cevabı data: {image_b64: "..."} nesnesidir (eski kod bunu string sanıyordu).
+    let (image_base64, error) = match &response.data {
+        Some(d) => {
+            let img = d
+                .get("image_b64")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .or_else(|| d.as_str().map(|s| s.to_string()));
+            let err = response
+                .error
+                .clone()
+                .or_else(|| d.get("error").and_then(|v| v.as_str()).map(|s| s.to_string()));
+            (img, err)
+        }
+        None => (None, response.error.clone()),
+    };
+
     Ok(CaptureScreenResponse {
         success: response.success,
-        image_base64: response.data.and_then(|d| d.as_str().map(|s| s.to_string())),
-        error: response.error,
+        image_base64,
+        error,
     })
 }
 
@@ -436,13 +524,14 @@ pub async fn execute_action(
 /// the current screen state via the sidecar.
 #[tauri::command]
 pub async fn send_message(
+    app: tauri::AppHandle,
     sidecar_bridge: State<'_, Arc<SidecarWsBridge>>,
     settings_state: State<'_, ModelSettingsState>,
     req: SendMessageRequest,
 ) -> Result<SendMessageResponse, String> {
     let settings = settings_state.inner().snapshot();
     if settings.is_model_configured() {
-        let response = model_chat(&settings, &req.message).await?;
+        let response = model_chat_stream(&app, &settings, &req.message).await?;
         return Ok(SendMessageResponse {
             response,
             actions: vec![],
@@ -481,6 +570,391 @@ pub async fn send_message(
         actions: vec![],
         screen_observation,
     })
+}
+
+// ---------------------------------------------------------------------------
+// v0.2.0: sistem istatistikleri, dosya gezgini, ses tanıma
+// ---------------------------------------------------------------------------
+
+/// Sistem istatistikleri (RAM/CPU/sıcaklık/uptime). Okunamayan alanlar 0/None.
+#[derive(Debug, Serialize)]
+pub struct SystemStats {
+    pub ram_used_gb: f64,
+    pub ram_total_gb: f64,
+    pub ram_pct: f64,
+    pub cpu_pct: f64,
+    pub cpu_temp_c: Option<f64>,
+    pub gpu_temp_c: Option<f64>,
+    pub uptime_s: u64,
+}
+
+/// /proc/meminfo metninden (MemTotal kB, MemAvailable kB) çıkarır.
+pub fn parse_meminfo(text: &str) -> (u64, u64) {
+    fn kb_after(line: &str) -> u64 {
+        line.split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0)
+    }
+    let (mut total, mut avail) = (0u64, 0u64);
+    for line in text.lines() {
+        if line.starts_with("MemTotal:") {
+            total = kb_after(line);
+        } else if line.starts_with("MemAvailable:") {
+            avail = kb_after(line);
+        }
+    }
+    (total, avail)
+}
+
+fn millidegrees_to_celsius(raw: &str) -> Option<f64> {
+    raw.trim().parse::<i64>().ok().map(|v| v as f64 / 1000.0)
+}
+
+fn read_cpu_times() -> Option<(u64, u64)> {
+    // (idle+iowait jiffies, toplam jiffies)
+    let text = std::fs::read_to_string("/proc/stat").ok()?;
+    let first = text.lines().next()?;
+    let nums: Vec<u64> = first
+        .split_whitespace()
+        .skip(1)
+        .filter_map(|s| s.parse::<u64>().ok())
+        .collect();
+    if nums.len() < 4 {
+        return None;
+    }
+    let idle_all = nums[3] + nums.get(4).copied().unwrap_or(0);
+    Some((idle_all, nums.iter().sum()))
+}
+
+fn read_cpu_temp_c() -> Option<f64> {
+    let mut fallback: Option<f64> = None;
+    let rd = std::fs::read_dir("/sys/class/thermal").ok()?;
+    for entry in rd.flatten() {
+        let dir = entry.path();
+        let zone_type = std::fs::read_to_string(dir.join("type")).unwrap_or_default();
+        let temp = std::fs::read_to_string(dir.join("temp")).ok()?;
+        let c = millidegrees_to_celsius(&temp)?;
+        let t = zone_type.to_lowercase();
+        if t.contains("cpu") || t.contains("x86") || t.contains("package") || t.contains("core") {
+            return Some(c);
+        }
+        if fallback.is_none() {
+            fallback = Some(c);
+        }
+    }
+    fallback
+}
+
+fn read_gpu_temp_c() -> Option<f64> {
+    let rd = std::fs::read_dir("/sys/class/drm").ok()?;
+    for entry in rd.flatten() {
+        let card = entry.path();
+        if !card
+            .file_name()
+            .map(|n| n.to_string_lossy().starts_with("card"))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let hwmon_dir = card.join("device").join("hwmon");
+        let Ok(zones) = std::fs::read_dir(&hwmon_dir) else {
+            continue;
+        };
+        for zone in zones.flatten() {
+            if let Ok(raw) = std::fs::read_to_string(zone.path().join("temp1_input")) {
+                if let Some(c) = millidegrees_to_celsius(&raw) {
+                    return Some(c);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Tauri command: anlık sistem istatistikleri (asla hata vermez, alanlar güvenli varsayılanlı).
+#[tauri::command]
+pub async fn get_system_stats() -> Result<SystemStats, String> {
+    let (total_kb, avail_kb) =
+        parse_meminfo(&std::fs::read_to_string("/proc/meminfo").unwrap_or_default());
+    let total_gb = total_kb as f64 / 1_048_576.0;
+    let used_gb = (total_kb.saturating_sub(avail_kb)) as f64 / 1_048_576.0;
+    let ram_pct = if total_kb > 0 {
+        used_gb / total_gb * 100.0
+    } else {
+        0.0
+    };
+
+    let cpu_pct = {
+        let a = read_cpu_times();
+        std::thread::sleep(Duration::from_millis(150));
+        let b = read_cpu_times();
+        match (a, b) {
+            (Some((idle_a, total_a)), Some((idle_b, total_b))) if total_b > total_a => {
+                let d_total = (total_b - total_a) as f64;
+                let d_idle = (idle_b - idle_a) as f64;
+                (1.0 - d_idle / d_total) * 100.0
+            }
+            _ => 0.0,
+        }
+    };
+
+    let uptime_s = std::fs::read_to_string("/proc/uptime")
+        .ok()
+        .and_then(|t| t.split_whitespace().next()?.parse::<f64>().ok())
+        .map(|v| v as u64)
+        .unwrap_or(0);
+
+    Ok(SystemStats {
+        ram_used_gb: (used_gb * 10.0).round() / 10.0,
+        ram_total_gb: (total_gb * 10.0).round() / 10.0,
+        ram_pct: ram_pct.round(),
+        cpu_pct: cpu_pct.round(),
+        cpu_temp_c: read_cpu_temp_c(),
+        gpu_temp_c: read_gpu_temp_c(),
+        uptime_s,
+    })
+}
+
+/// Dosya gezgini girdisi.
+#[derive(Debug, Serialize)]
+pub struct DirEntryView {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+/// `path`, `home` dizini içinde mi? (bileşen bazlı; /home/ilkaycan2 tuzağına dikkat)
+pub fn is_within_home(path: &Path, home: &Path) -> bool {
+    let pc: Vec<_> = path.components().collect();
+    let hc: Vec<_> = home.components().collect();
+    pc.starts_with(&hc)
+}
+
+/// Sözlüksel normalize: `.` atılır, `..` bir üst bileşeni söker.
+pub fn normalize_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    out
+}
+
+/// Tauri command: yalnızca ev dizini içindeki klasörleri listeler (klasörler önce).
+#[tauri::command]
+pub async fn list_directory(path: Option<String>) -> Result<Vec<DirEntryView>, String> {
+    let home = PathBuf::from(
+        std::env::var("HOME").map_err(|_| "HOME ortam değişkeni bulunamadı".to_string())?,
+    );
+    let raw = match path.as_deref().map(str::trim) {
+        Some(p) if !p.is_empty() => {
+            let p = PathBuf::from(p);
+            if p.is_absolute() {
+                p
+            } else {
+                home.join(p)
+            }
+        }
+        _ => home.clone(),
+    };
+    let target = normalize_path(&raw);
+    if !is_within_home(&target, &home) {
+        return Err("Yalnızca ev dizini içindeki klasörler listelenebilir".to_string());
+    }
+    let rd = std::fs::read_dir(&target)
+        .map_err(|e| format!("Klasör okunamadı ({}): {}", target.display(), e))?;
+    let mut entries: Vec<DirEntryView> = Vec::new();
+    for entry in rd.flatten() {
+        let meta = entry.metadata().ok();
+        let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        entries.push(DirEntryView {
+            name: entry.file_name().to_string_lossy().to_string(),
+            path: entry.path().to_string_lossy().to_string(),
+            is_dir,
+            size: if is_dir {
+                0
+            } else {
+                meta.map(|m| m.len()).unwrap_or(0)
+            },
+        });
+    }
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(entries)
+}
+
+/// Standart base64 çözücü (boşluk yoksayar, padding'i sona kadar kabul eder).
+pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    fn val(c: u8) -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let mut out = Vec::new();
+    let mut acc: u32 = 0;
+    let mut nbits: u32 = 0;
+    let mut seen_pad = false;
+    for &c in input.as_bytes() {
+        if c.is_ascii_whitespace() {
+            continue;
+        }
+        if c == b'=' {
+            seen_pad = true;
+            continue;
+        }
+        if seen_pad {
+            return Err("base64: padding sonrasında karakter bulundu".to_string());
+        }
+        let v = val(c).ok_or_else(|| format!("base64: geçersiz karakter '{}'", c as char))?;
+        acc = (acc << 6) | v;
+        nbits += 6;
+        if nbits >= 8 {
+            nbits -= 8;
+            out.push(((acc >> nbits) & 0xff) as u8);
+            acc &= if nbits == 0 { 0 } else { (1u32 << nbits) - 1 };
+        }
+    }
+    Ok(out)
+}
+
+/// Tauri command: base64 ses verisini sidecar STT'ye gönderip metni döner.
+#[tauri::command]
+pub async fn transcribe_audio(
+    sidecar_bridge: State<'_, Arc<SidecarWsBridge>>,
+    audio_base64: String,
+    mime: Option<String>,
+) -> Result<String, String> {
+    let bytes = decode_base64(&audio_base64)?;
+    if bytes.is_empty() {
+        return Err("Boş ses verisi geldi".to_string());
+    }
+    let mime_l = mime.as_deref().unwrap_or("").to_lowercase();
+    let ext = if mime_l.contains("wav") {
+        "wav"
+    } else if mime_l.contains("mpeg") || mime_l.contains("mp3") {
+        "mp3"
+    } else if mime_l.contains("m4a") || mime_l.contains("mp4") || mime_l.contains("aac") {
+        "m4a"
+    } else if mime_l.contains("webm") {
+        "webm"
+    } else {
+        "ogg"
+    };
+    let file = std::env::temp_dir().join(format!(
+        "skydive-audio-{}.{}",
+        uuid::Uuid::new_v4(),
+        ext
+    ));
+    std::fs::write(&file, &bytes)
+        .map_err(|e| format!("Geçici ses dosyası yazılamadı: {}", e))?;
+
+    let message = SidecarMessage {
+        action: "stt.transcribe_file".to_string(),
+        payload: serde_json::json!({"path": file.to_string_lossy()}),
+        request_id: Some(uuid::Uuid::new_v4().to_string()),
+    };
+    let result = sidecar_bridge.inner().send_and_wait(message, 60).await;
+    let _ = std::fs::remove_file(&file);
+    let response = result?;
+
+    let text = response
+        .data
+        .as_ref()
+        .and_then(|d| d.get("text"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if text.is_empty() {
+        return Err(response.error.unwrap_or_else(|| {
+            "Sidecar ses tanıma yapamadı (STT modeli kurulu olmayabilir)".to_string()
+        }));
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sse_delta_extracts_content() {
+        let line = r#"data: {"choices":[{"delta":{"content":"Merhaba"}}]}"#;
+        assert_eq!(parse_sse_delta(line), Some("Merhaba".to_string()));
+    }
+
+    #[test]
+    fn sse_delta_done_and_garbage_are_none() {
+        assert_eq!(parse_sse_delta("data: [DONE]"), None);
+        assert_eq!(parse_sse_delta("data: {bozuk json"), None);
+        assert_eq!(parse_sse_delta(""), None);
+        assert_eq!(parse_sse_delta(": keepalive"), None);
+        assert_eq!(
+            parse_sse_delta(r#"data: {"choices":[{"delta":{"role":"assistant"}}]}"#),
+            None
+        );
+    }
+
+    #[test]
+    fn is_within_home_variants() {
+        let home = Path::new("/home/ilkaycan");
+        assert!(is_within_home(Path::new("/home/ilkaycan"), home));
+        assert!(is_within_home(Path::new("/home/ilkaycan/İndirilenler"), home));
+        assert!(!is_within_home(Path::new("/etc"), home));
+        // Önek tuzağı: /home/ilkaycan2, /home/ilkaycan'ın içi değildir.
+        assert!(!is_within_home(Path::new("/home/ilkaycan2"), home));
+    }
+
+    #[test]
+    fn normalize_path_pops_parent() {
+        assert_eq!(
+            normalize_path(Path::new("/home/ilkaycan/../etc")),
+            PathBuf::from("/home/etc")
+        );
+        assert_eq!(
+            normalize_path(Path::new("./a/./b")),
+            PathBuf::from("a/b")
+        );
+        // Ev dışına kaçış normalize sonrası yakalanır:
+        let home = Path::new("/home/ilkaycan");
+        let escaped = normalize_path(Path::new("/home/ilkaycan/../../etc"));
+        assert!(!is_within_home(&escaped, home));
+    }
+
+    #[test]
+    fn decode_base64_hello_and_invalid() {
+        assert_eq!(decode_base64("aGVsbG8=").unwrap(), b"hello");
+        assert_eq!(decode_base64("aGVs bG8=\n").unwrap(), b"hello");
+        assert!(decode_base64("aGVsbG8*").is_err());
+        assert!(decode_base64("aGVsbG8=Z").is_err());
+        assert_eq!(decode_base64("").unwrap(), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn parse_meminfo_extracts() {
+        let sample = "MemTotal:       16384000 kB\nMemFree:         1024000 kB\nMemAvailable:    8192000 kB\n";
+        assert_eq!(parse_meminfo(sample), (16384000, 8192000));
+        assert_eq!(parse_meminfo(""), (0, 0));
+    }
 }
 
 
