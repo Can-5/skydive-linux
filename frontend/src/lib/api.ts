@@ -383,6 +383,61 @@ export async function inputKeyboardPress(key: string): Promise<ActionResult> {
 }
 
 // ---------------------------------------------------------------------------
+// v0.4.3: WiFi, bildirim ve sistem güncelleme
+// ---------------------------------------------------------------------------
+
+export interface WifiStatusResponse {
+  enabled: boolean;
+  ssid?: string;
+}
+
+export async function wifiStatus(): Promise<WifiStatusResponse> {
+  return invoke<WifiStatusResponse>("wifi_status");
+}
+
+export interface WifiToggleRequest {
+  enable: boolean;
+}
+
+export interface WifiToggleResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function wifiToggle(req: WifiToggleRequest): Promise<WifiToggleResponse> {
+  return invoke<WifiToggleResponse>("wifi_toggle", { req });
+}
+
+export interface NotifyRequest {
+  title: string;
+  body?: string;
+}
+
+export interface NotifyResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function notify(req: NotifyRequest): Promise<NotifyResponse> {
+  return invoke<NotifyResponse>("notify", { req });
+}
+
+export interface PackageUpdate {
+  name: string;
+  version: string;
+  repo: string;
+}
+
+export interface SystemUpdatesResponse {
+  updates: PackageUpdate[];
+  count: number;
+}
+
+export async function systemUpdates(): Promise<SystemUpdatesResponse> {
+  return invoke<SystemUpdatesResponse>("system_updates");
+}
+
+// ---------------------------------------------------------------------------
 // v0.4.2: sistem bilgisi — disk, pil, ağ, ses, parlaklık
 // ---------------------------------------------------------------------------
 

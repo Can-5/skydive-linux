@@ -17,6 +17,10 @@ import {
   getSystemInfo,
   setVolume,
   setBrightness,
+  wifiStatus,
+  wifiToggle,
+  notify,
+  systemUpdates,
   type InstallResult,
   type SystemInfo,
 } from "../lib/api";
@@ -38,6 +42,9 @@ import {
   BatteryIcon,
   DiskIcon,
   NetworkIcon,
+  WifiIcon,
+  NotificationIcon,
+  UpdateIcon,
   AlertIcon,
   CheckIcon,
   XIcon,
@@ -88,6 +95,21 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
   const [lastResult, setLastResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [resultExpires, setResultExpires] = useState(0);
 
+  /* WiFi */
+  const [wifiEnabled, setWifiEnabled] = useState(false);
+  const [wifiSsid, setWifiSsid] = useState<string | null>(null);
+  const [wifiLoading, setWifiLoading] = useState(false);
+
+  /* Bildirim */
+  const [notifyTitle, setNotifyTitle] = useState("");
+  const [notifyBody, setNotifyBody] = useState("");
+
+  /* Sistem güncelleme */
+  const [updatesCount, setUpdatesCount] = useState(0);
+  const [updatesLoading, setUpdatesLoading] = useState(false);
+  const [updatesLoaded, setUpdatesLoaded] = useState(false);
+  const [updatesError, setUpdatesError] = useState("");
+
   /* Paket yükleme state'i */
   const [dnfInput, setDnfInput] = useState("");
   const [flatpakInput, setFlatpakInput] = useState("");
@@ -111,6 +133,67 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
     setTimeout(() => {
       if (resultExpires === now + 4000) setLastResult(null);
     }, 4200);
+  };
+
+  const loadWifi = async () => {
+    setWifiLoading(true);
+    try {
+      const res = await wifiStatus();
+      setWifiEnabled(res.enabled);
+      setWifiSsid(res.ssid ?? null);
+    } catch {
+      setWifiEnabled(false);
+      setWifiSsid(null);
+    } finally {
+      setWifiLoading(false);
+    }
+  };
+
+  const handleWifiToggle = async () => {
+    setWifiLoading(true);
+    try {
+      const res = await wifiToggle({ enable: !wifiEnabled });
+      if (res.success) {
+        setWifiEnabled(!wifiEnabled);
+        loadWifi();
+      } else {
+        showResult(false, res.error ?? "WiFi değiştirilemedi");
+      }
+    } catch {
+      showResult(false, "WiFi işlemi başarısız");
+    } finally {
+      setWifiLoading(false);
+    }
+  };
+
+  const handleNotify = async () => {
+    if (!notifyTitle.trim()) return;
+    try {
+      const res = await notify({ title: notifyTitle.trim(), body: notifyBody.trim() || undefined });
+      if (res.success) {
+        showResult(true, "Bildirim gönderildi");
+        setNotifyTitle("");
+        setNotifyBody("");
+      } else {
+        showResult(false, res.error ?? "Bildirim gönderilemedi");
+      }
+    } catch {
+      showResult(false, "Bildirim hatası");
+    }
+  };
+
+  const loadUpdates = async () => {
+    setUpdatesLoading(true);
+    setUpdatesError("");
+    try {
+      const res = await systemUpdates();
+      setUpdatesCount(res.count);
+      setUpdatesLoaded(true);
+    } catch (err) {
+      setUpdatesError(err instanceof Error ? err.message : "Güncellemeler denetlenemedi");
+    } finally {
+      setUpdatesLoading(false);
+    }
   };
 
   const handlePower = async (kind: PowerKind) => {
@@ -977,6 +1060,85 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
               </div>
             </div>
           </div>
+        </section>
+        {/* WiFi */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <WifiIcon className="h-4 w-4 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">WiFi</h3>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={handleWifiToggle}
+              disabled={wifiLoading}
+              className={`flex-1 btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 ${wifiEnabled ? "text-blue-400" : "text-slate-500"}`}
+            >
+              {wifiLoading ? "Yükleniyor…" : wifiEnabled ? "WiFi Kapat" : "WiFi Aç"}
+            </button>
+            <p className="text-[11px] text-slate-400">
+              {wifiEnabled ? `Bağlı: ${wifiSsid ?? "—"}` : "Kapalı"}
+            </p>
+          </div>
+        </section>
+
+        {/* Bildirim */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <NotificationIcon className="h-4 w-4 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">Bildirim Gönder</h3>
+          </div>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              placeholder="Başlık (ör. Güncelleme hazır)"
+              value={notifyTitle}
+              onChange={(e) => setNotifyTitle(e.target.value)}
+              className="min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-ink-850 px-3 py-2 font-mono text-sm text-slate-200 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleNotify}
+              className="btn-signal text-xs px-3"
+            >
+              Gönder
+            </button>
+          </div>
+          <div className="mt-2 flex gap-2">
+            <input
+              type="text"
+              placeholder="İçerik (isteğe bağlı)"
+              value={notifyBody}
+              onChange={(e) => setNotifyBody(e.target.value)}
+              className="min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-ink-850 px-3 py-2 font-mono text-sm text-slate-200 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+            />
+          </div>
+        </section>
+
+        {/* Sistem Güncelleme */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <UpdateIcon className="h-4 w-4 text-signal shrink-0" />
+              <h3 className="font-bold text-sm tracking-tight text-white">Sistem Güncellemeleri</h3>
+            </div>
+            <button
+              type="button"
+              onClick={loadUpdates}
+              disabled={updatesLoading}
+              className="btn-ghost text-[11px] px-2 py-1 hover:bg-white/10"
+            >
+              {updatesLoading ? "Yükleniyor…" : "Denetle"}
+            </button>
+          </div>
+          {updatesError && <p className="mb-2 text-xs text-red-400">{updatesError}</p>}
+          {updatesCount > 0 ? (
+            <div className="mb-2 p-3 rounded-lg bg-amber-500/[0.1] border border-amber-500/20">
+              <p className="text-sm font-medium text-amber-300">{updatesCount} güncelleme mevcut</p>
+            </div>
+          ) : updatesLoaded && (
+            <p className="text-xs text-emerald-400">Güncelleme yok — sistem güncel</p>
+          )}
         </section>
       </div>
     </div>

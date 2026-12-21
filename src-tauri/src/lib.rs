@@ -51,6 +51,11 @@ pub fn run() {
             get_volume,
             set_brightness,
             get_brightness,
+            // v0.4.3: WiFi, bildirim ve sistem güncelleme
+            wifi_status,
+            wifi_toggle,
+            notify,
+            system_updates,
         ])
         .setup(|app| {
             let window = app.get_webview_window("main").unwrap();

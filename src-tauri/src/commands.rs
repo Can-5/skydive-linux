@@ -1528,6 +1528,139 @@ pub async fn get_brightness() -> Result<GetBrightnessResponse, String> {
     Ok(GetBrightnessResponse { percent: 0 })
 }
 
+// ---------------------------------------------------------------------------
+// v0.4.3: WiFi, bildirim ve sistem güncelleme
+// ---------------------------------------------------------------------------
+
+/// WiFi durumu (nmcli radio wifi).
+#[derive(Debug, Serialize)]
+pub struct WifiStatusResponse {
+    pub enabled: bool,
+    pub ssid: Option<String>,
+}
+
+#[tauri::command]
+pub async fn wifi_status() -> Result<WifiStatusResponse, String> {
+    let out = Command::new("nmcli")
+        .args(["-t", "-f", "WIFI-HARDWARE,WIFI-SOFTWARE", "radio", "wifi"])
+        .output();
+    let enabled = out
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next().map(|l| l.trim() == "enabled"))
+        .unwrap_or(false);
+
+    let ssid_out = Command::new("nmcli")
+        .args(["-t", "-f", "ACTIVE,SSID", "device", "wifi", "list"])
+        .output();
+    let ssid = ssid_out
+        .ok()
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .find(|l| l.starts_with("yes:"))
+                .and_then(|l| l.splitn(2, ':').nth(1))
+                .map(|s| s.trim().to_string())
+        })
+        .filter(|s| !s.is_empty());
+
+    Ok(WifiStatusResponse { enabled, ssid })
+}
+
+/// WiFi aç/kapa (nmcli radio wifi on/off).
+#[derive(Debug, Deserialize)]
+pub struct WifiToggleRequest {
+    pub enable: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WifiToggleResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn wifi_toggle(req: WifiToggleRequest) -> Result<WifiToggleResponse, String> {
+    let arg = if req.enable { "on" } else { "off" };
+    let result = Command::new("nmcli").args(["radio", "wifi", arg]).status();
+    match result {
+        Ok(status) if status.success() => Ok(WifiToggleResponse { success: true, error: None }),
+        Ok(status) => Ok(WifiToggleResponse {
+            success: false,
+            error: Some(format!("WiFi {}'ı değiştiremedi (çıkış kodu: {})", arg, status)),
+        }),
+        Err(e) => Ok(WifiToggleResponse {
+            success: false,
+            error: Some(format!("nmcli çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Masaüstü bildirimi göster (notify-send).
+#[derive(Debug, Deserialize)]
+pub struct NotifyRequest {
+    pub title: String,
+    pub body: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NotifyResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn notify(req: NotifyRequest) -> Result<NotifyResponse, String> {
+    let body = req.body.unwrap_or_default();
+    let result = Command::new("notify-send").args([&req.title, &body]).status();
+    match result {
+        Ok(status) if status.success() => Ok(NotifyResponse { success: true, error: None }),
+        Ok(status) => Ok(NotifyResponse {
+            success: false,
+            error: Some(format!("bildirim gönderilemedi (çıkış kodu: {})", status)),
+        }),
+        Err(e) => Ok(NotifyResponse {
+            success: false,
+            error: Some(format!("notify-send çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Sistem güncellemelerini listeler (dnf check-update).
+#[derive(Debug, Serialize)]
+pub struct PackageUpdate {
+    pub name: String,
+    pub version: String,
+    pub repo: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SystemUpdatesResponse {
+    pub updates: Vec<PackageUpdate>,
+    pub count: usize,
+}
+
+#[tauri::command]
+pub async fn system_updates() -> Result<SystemUpdatesResponse, String> {
+    let output = Command::new("dnf").args(["check-update", "--quiet"]).output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let mut updates: Vec<PackageUpdate> = Vec::new();
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 3 {
+            updates.push(PackageUpdate {
+                name: parts[0].to_string(),
+                version: parts[1].to_string(),
+                repo: parts[2].to_string(),
+            });
+        }
+    }
+    let count = updates.len();
+    Ok(SystemUpdatesResponse { updates, count })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
