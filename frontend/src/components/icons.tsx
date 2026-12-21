@@ -210,3 +210,93 @@ export function PlusIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+export function PowerIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M12 3a7 7 0 0 0-7 7v6a7 7 0 0 0 7 7v-6a7 7 0 0 0-7-7z" />
+      <path d="M12 12h.01" />
+    </svg>
+  );
+}
+
+export function PowerOffIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M12 3a7 7 0 0 0-7 7v6a7 7 0 0 0 7 7v-6a7 7 0 0 0-7-7z" />
+      <path d="M12 12h.01M3 12h18" />
+    </svg>
+  );
+}
+
+export function RestartIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M12 3a7 7 0 0 0-7 7v6a7 7 0 0 0 7 7v-6a7 7 0 0 0-7-7z" />
+      <path d="M12 12h.01M3 12h18M19 8l-2 2 2 2" />
+    </svg>
+  );
+}
+
+export function MonitorIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M3 6h18v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6z" />
+      <path d="M9 21V5h6v16" />
+    </svg>
+  );
+}
+
+export function KeyboardIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M19 4H5c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2z" />
+      <path d="M6 6h2M10 6h2M14 6h2M18 6h2M6 10h2M10 10h2M14 10h2M18 10h2M6 14h2M10 14h2M14 14h2M18 14h2" />
+    </svg>
+  );
+}
+
+export function MouseIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M3 12c0-2.21 1.794-4 4-4h8c2.206 0 4 1.79 4 4s-1.794 4-4 4H7c-2.206 0-4-1.79-4-4z" />
+      <circle cx="7" cy="12" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function PlayIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M8 5l11 9-11 9z" />
+    </svg>
+  );
+}
+
+export function StopIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+    </svg>
+  );
+}
+
+export function FileIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
+      <polyline points="13 2 13 9 20 9" />
+    </svg>
+  );
+}
+
+export function VideoIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <polygon points="22 7 15 10 22 13 22 7" />
+      <polyline points="15 15 12 13 15 11" />
+      <polyline points="15 19 12 17 15 15" />
+      <path d="M22 7H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z" />
+    </svg>
+  );
+}

@@ -36,6 +36,13 @@ pub fn run() {
             get_system_stats,
             list_directory,
             transcribe_audio,
+            // v0.3.0: PC kontrol
+            system_power,
+            process_list,
+            process_kill,
+            launch_app,
+            open_file,
+            open_video,
         ])
         .setup(|app| {
             let window = app.get_webview_window("main").unwrap();

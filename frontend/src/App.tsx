@@ -3,7 +3,9 @@ import ChatPanel from "./components/ChatPanel";
 import LiveActivityPanel from "./components/LiveActivityPanel";
 import SettingsPanel from "./components/SettingsPanel";
 import FilesPanel from "./components/FilesPanel";
+import PCControlPanel from "./components/PCControlPanel";
 import {
+  ActivityIcon,
   AlertIcon,
   CameraIcon,
   CheckIcon,
@@ -59,6 +61,7 @@ function App() {
   const [filesOpen, setFilesOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [pcControlOpen, setPcControlOpen] = useState(false);
   const [toasts, setToasts] = useState<
     Array<{ id: string; message: string; kind: "info" | "error" }>
   >([]);
@@ -180,6 +183,7 @@ function App() {
         setHelpOpen(false);
         setGuideOpen(false);
         setFilesOpen(false);
+        setPcControlOpen(false);
         return;
       }
       const mod = e.ctrlKey || e.metaKey;
@@ -323,6 +327,16 @@ function App() {
             <span className="hidden sm:inline">
               {capturing ? "Yakalanıyor…" : "Ekranı Yakala"}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPcControlOpen(true)}
+            aria-label="PC Kontrol"
+            title="PC Kontrol (kapak/yeniden başlat/uyku/kilit, işlem, uygulama, dosya, fare/klavye)"
+            className="icon-btn"
+          >
+            <ActivityIcon className="h-[18px] w-[18px]" />
           </button>
         </div>
       </header>
@@ -599,6 +613,11 @@ function App() {
           onInsert={insertIntoComposer}
           onClose={() => setFilesOpen(false)}
         />
+      )}
+
+      {/* PC Kontrol */}
+      {pcControlOpen && (
+        <PCControlPanel onClose={() => setPcControlOpen(false)} />
       )}
 
       {/* Settings modal */}

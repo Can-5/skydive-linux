@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{Emitter, State};
@@ -890,6 +891,230 @@ pub async fn transcribe_audio(
         }));
     }
     Ok(text)
+}
+
+// ---------------------------------------------------------------------------
+// v0.3.0: PC kontrol — sistem gücü, işlem, uygulama, dosya, fare/klavye (sidecar)
+// ---------------------------------------------------------------------------
+
+/// Sistem gücü işlemi: shutdown, reboot, sleep, lock
+#[derive(Debug, Deserialize)]
+pub struct SystemPowerRequest {
+    pub action: String, // shutdown | reboot | sleep | lock
+}
+
+#[derive(Debug, Serialize)]
+pub struct SystemPowerResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+/// Tauri command: sistem gücü işlemi (kapat/yeniden başlat/uyku/kilit).
+#[tauri::command]
+pub async fn system_power(req: SystemPowerRequest) -> Result<SystemPowerResponse, String> {
+    let result = match req.action.as_str() {
+        "shutdown" => Command::new("systemctl").arg("poweroff").spawn(),
+        "reboot" => Command::new("systemctl").arg("reboot").spawn(),
+        "sleep" | "suspend" => Command::new("systemctl").arg("suspend").spawn(),
+        "lock" => {
+            // KDE Wayland: qdbus org.kde.screensaver /ScreenSaver Lock
+            let r1 = Command::new("qdbus")
+                .args(["org.kde.screensaver", "/ScreenSaver", "Lock"])
+                .spawn();
+            if r1.is_err() {
+                // Fallback: loginctl
+                Command::new("loginctl").arg("lock-session").spawn()
+            } else {
+                r1
+            }
+        }
+        _ => {
+            return Ok(SystemPowerResponse {
+                success: false,
+                error: Some(format!("bilinmeyen güç işlemi: {}", req.action)),
+            });
+        }
+    };
+    match result {
+        Ok(_child) => Ok(SystemPowerResponse {
+            success: true,
+            error: None,
+        }),
+        Err(e) => Ok(SystemPowerResponse {
+            success: false,
+            error: Some(format!("güç işlemi başarısız: {e}")),
+        }),
+    }
+}
+
+/// İşlem listesi görünümü (ps -eo pid,comm,%cpu,%mem).
+#[derive(Debug, Serialize)]
+pub struct ProcessView {
+    pub pid: u32,
+    pub name: String,
+    pub cpu_pct: f64,
+    pub mem_pct: f64,
+}
+
+#[tauri::command]
+pub async fn process_list() -> Result<Vec<ProcessView>, String> {
+    let output = Command::new("ps")
+        .args(["-eo", "pid,comm,%cpu,%mem", "--no-headers"])
+        .output()
+        .map_err(|e| format!("ps çalıştırılamadı: {e}"))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut procs: Vec<ProcessView> = Vec::new();
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        let pid: u32 = parts[0].parse().unwrap_or(0);
+        let name = parts[1].to_string();
+        let cpu: f64 = parts[2].parse().unwrap_or(0.0);
+        let mem: f64 = parts[3].parse().unwrap_or(0.0);
+        procs.push(ProcessView {
+            pid,
+            name,
+            cpu_pct: cpu,
+            mem_pct: mem,
+        });
+    }
+    procs.sort_by(|a, b| b.cpu_pct.partial_cmp(&a.cpu_pct).unwrap_or(std::cmp::Ordering::Equal));
+    Ok(procs)
+}
+
+/// İşlem sonlandırma.
+#[derive(Debug, Deserialize)]
+pub struct ProcessKillRequest {
+    pub pid: u32,
+    pub signal: Option<String>, // SIGTERM, SIGKILL, vb.
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProcessKillResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn process_kill(req: ProcessKillRequest) -> Result<ProcessKillResponse, String> {
+    let sig = req.signal.as_deref().unwrap_or("TERM");
+    let result = Command::new("kill")
+        .args([&format!("-{sig}"), &req.pid.to_string()])
+        .status();
+    match result {
+        Ok(status) if status.success() => Ok(ProcessKillResponse {
+            success: true,
+            error: None,
+        }),
+        Ok(status) => Ok(ProcessKillResponse {
+            success: false,
+            error: Some(format!("kill çıkış kodu: {}", status)),
+        }),
+        Err(e) => Ok(ProcessKillResponse {
+            success: false,
+            error: Some(format!("işlem sonlandırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Uygulama başlatma (gtk-launch ile desktop dosyası, fallback doğrudan komut).
+#[derive(Debug, Deserialize)]
+pub struct LaunchAppRequest {
+    pub app: String, // uygulama adı veya komut
+}
+
+#[derive(Debug, Serialize)]
+pub struct LaunchAppResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn launch_app(req: LaunchAppRequest) -> Result<LaunchAppResponse, String> {
+    // Önce desktop dosyasıyla dene (gtk-launch), sonra doğrudan komut.
+    let result = Command::new("gtk-launch").arg(&req.app).spawn();
+    match result {
+        Ok(_) => Ok(LaunchAppResponse {
+            success: true,
+            error: None,
+        }),
+        Err(_) => {
+            let parts: Vec<&str> = req.app.split_whitespace().collect();
+            if parts.is_empty() {
+                return Ok(LaunchAppResponse {
+                    success: false,
+                    error: Some("boş uygulama adı".to_string()),
+                });
+            }
+            let result2 = Command::new(parts[0]).args(&parts[1..]).spawn();
+            match result2 {
+                Ok(_) => Ok(LaunchAppResponse {
+                    success: true,
+                    error: None,
+                }),
+                Err(e) => Ok(LaunchAppResponse {
+                    success: false,
+                    error: Some(format!("uygulama başlatılamadı: {e}")),
+                }),
+            }
+        }
+    }
+}
+
+/// Dosya açma (varsayılan uygulama ile, xdg-open).
+#[derive(Debug, Deserialize)]
+pub struct OpenFileRequest {
+    pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OpenFileResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn open_file(req: OpenFileRequest) -> Result<OpenFileResponse, String> {
+    let result = Command::new("xdg-open").arg(&req.path).spawn();
+    match result {
+        Ok(_) => Ok(OpenFileResponse {
+            success: true,
+            error: None,
+        }),
+        Err(e) => Ok(OpenFileResponse {
+            success: false,
+            error: Some(format!("dosya açılamadı: {e}")),
+        }),
+    }
+}
+
+/// Video açma (xdg-open ile varsayılan video oynatıcı).
+#[derive(Debug, Deserialize)]
+pub struct OpenVideoRequest {
+    pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OpenVideoResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn open_video(req: OpenVideoRequest) -> Result<OpenVideoResponse, String> {
+    let result = Command::new("xdg-open").arg(&req.path).spawn();
+    match result {
+        Ok(_) => Ok(OpenVideoResponse {
+            success: true,
+            error: None,
+        }),
+        Err(e) => Ok(OpenVideoResponse {
+            success: false,
+            error: Some(format!("video açılamadı: {e}")),
+        }),
+    }
 }
 
 #[cfg(test)]

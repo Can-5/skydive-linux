@@ -293,3 +293,91 @@ export async function testModelConnection(input: {
     },
   });
 }
+
+// ---------------------------------------------------------------------------
+// v0.3.0: PC kontrol — sistem gücü, işlem, uygulama, dosya, fare/klavye
+// ---------------------------------------------------------------------------
+
+export interface SystemPowerResult {
+  success: boolean;
+  error?: string;
+}
+
+export interface PowerAction {
+  action: "shutdown" | "reboot" | "sleep" | "lock";
+}
+
+export async function systemPower(action: PowerAction): Promise<SystemPowerResult> {
+  return invoke<SystemPowerResult>("system_power", { req: action });
+}
+
+export interface ProcessView {
+  pid: number;
+  name: string;
+  cpu_pct: number;
+  mem_pct: number;
+}
+
+export async function processList(): Promise<ProcessView[]> {
+  return invoke<ProcessView[]>("process_list");
+}
+
+export interface ProcessKillResult {
+  success: boolean;
+  error?: string;
+}
+
+export interface KillRequest {
+  pid: number;
+  signal?: string;
+}
+
+export async function processKill(req: KillRequest): Promise<ProcessKillResult> {
+  return invoke<ProcessKillResult>("process_kill", { req });
+}
+
+export interface LaunchAppResult {
+  success: boolean;
+  error?: string;
+}
+
+export async function launchApp(app: string): Promise<LaunchAppResult> {
+  return invoke<LaunchAppResult>("launch_app", { req: { app } });
+}
+
+export interface OpenFileResult {
+  success: boolean;
+  error?: string;
+}
+
+export async function openFile(path: string): Promise<OpenFileResult> {
+  return invoke<OpenFileResult>("open_file", { req: { path } });
+}
+
+export async function openVideo(path: string): Promise<OpenFileResult> {
+  return invoke<OpenFileResult>("open_video", { req: { path } });
+}
+
+/// Fare hareketi (sidecar üzerinden, ydotool gerekli).
+export async function inputMouseMove(x: number, y: number): Promise<ActionResult> {
+  return executeAction("executor.mouse_move", { x, y });
+}
+
+/// Fare tıklaması (sidecar üzerinden, ydotool gerekli).
+export async function inputMouseClick(
+  x: number,
+  y: number,
+  button?: "left" | "right" | "middle"
+): Promise<ActionResult> {
+  return executeAction("executor.mouse_click", { x, y, button: button ?? "left" });
+}
+
+/// Yazı yazma (sidecar üzerinden, ydotool/wtype gerekli).
+export async function inputKeyboardType(text: string): Promise<ActionResult> {
+  return executeAction("executor.keyboard_type", { text });
+}
+
+/// Tek tuş basma (sidecar üzerinden, ydotool/wtype gerekli).
+export async function inputKeyboardPress(key: string): Promise<ActionResult> {
+  return executeAction("executor.keyboard_press", { key });
+}
