@@ -14,7 +14,11 @@ import {
   installFlatpak,
   installRpm,
   cloneGithub,
+  getSystemInfo,
+  setVolume,
+  setBrightness,
   type InstallResult,
+  type SystemInfo,
 } from "../lib/api";
 import {
   ActivityIcon,
@@ -28,6 +32,12 @@ import {
   PlayIcon,
   FileIcon,
   VideoIcon,
+  VolumeIcon,
+  VolumeMuteIcon,
+  BrightnessIcon,
+  BatteryIcon,
+  DiskIcon,
+  NetworkIcon,
   AlertIcon,
   CheckIcon,
   XIcon,
@@ -84,6 +94,15 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
   const [rpmInput, setRpmInput] = useState("");
   const [githubInput, setGithubInput] = useState("");
   const [installLoading, setInstallLoading] = useState(false);
+
+  /* Sistem bilgisi state'i */
+  const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
+  const [loadingSysInfo, setLoadingSysInfo] = useState(false);
+  const [volume, setVolumeState] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const [loadingVol, setLoadingVol] = useState(false);
+  const [brightness, setBrightnessState] = useState(0);
+  const [loadingBrightness, setLoadingBrightness] = useState(false);
 
   const showResult = (ok: boolean, message: string) => {
     setLastResult({ ok, message });
@@ -305,6 +324,48 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
       () => cloneGithub(githubInput.trim()),
       () => setGithubInput("")
     );
+
+  /* Sistem bilgisi */
+  const loadSystemInfo = async () => {
+    setLoadingSysInfo(true);
+    try {
+      const info = await getSystemInfo();
+      if (info) setSystemInfo(info);
+    } catch {
+      /* sessiz geç */
+    } finally {
+      setLoadingSysInfo(false);
+    }
+  };
+
+  const handleSetVolume = async (vol: number) => {
+    setLoadingVol(true);
+    try {
+      const res = await setVolume({ volume: vol });
+      if (res.success) {
+        setVolumeState(vol);
+        setMuted(vol === 0);
+      }
+    } catch {
+      /* sessiz geç */
+    } finally {
+      setLoadingVol(false);
+    }
+  };
+
+  const handleSetBrightness = async (pct: number) => {
+    setLoadingBrightness(true);
+    try {
+      const res = await setBrightness({ percent: pct });
+      if (res.success) {
+        setBrightnessState(pct);
+      }
+    } catch {
+      /* sessiz geç */
+    } finally {
+      setLoadingBrightness(false);
+    }
+  };
 
   return (
     <div
@@ -624,6 +685,212 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
               </button>
             </div>
           </div>
+        </section>
+
+        {/* Sistem Bilgisi — Disk, Pil, Ağ */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <DiskIcon className="h-4 w-4 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">Sistem Bilgisi</h3>
+          </div>
+          <button
+            type="button"
+            onClick={loadSystemInfo}
+            disabled={loadingSysInfo}
+            className="btn-ghost text-[11px] px-2 py-1 hover:bg-white/10"
+          >
+            {loadingSysInfo ? "Yükleniyor…" : "Yenile"}
+          </button>
+          {systemInfo && (
+            <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
+              {/* Disk */}
+              <div className="rounded-lg border border-white/[0.07] bg-ink-850 p-3">
+                <div className="flex items-center gap-2 mb-2">
+                  <DiskIcon className="h-3 w-3 text-signal shrink-0" />
+                  <span className="font-mono text-xs text-slate-300">Disk</span>
+                </div>
+                <div className="mb-1 font-mono text-xs text-slate-200">
+                  {systemInfo.disk.used_gb.toFixed(1)} GB /{" "}
+                  {systemInfo.disk.total_gb.toFixed(1)} GB
+                </div>
+                <div className="w-full bg-white/[0.05] rounded-full h-2">
+                  <div
+                    className={`bg-amber-400 h-2 rounded-full transition-all duration-300`}
+                    style={{ width: `${Math.min(100, systemInfo.disk.pct)}%` }}
+                  />
+                </div>
+                <span className="text-[10px] text-slate-500">
+                  %{systemInfo.disk.pct.toFixed(0)} kullanım
+                </span>
+              </div>
+              {/* Pil */}
+              <div className="rounded-lg border border-white/[0.07] bg-ink-850 p-3">
+                <div className="flex items-center gap-2 mb-2">
+                  <BatteryIcon className="h-3 w-3 text-signal shrink-0" />
+                  <span className="font-mono text-xs text-slate-300">Pil</span>
+                </div>
+                {systemInfo.battery.present ? (
+                  <>
+                    <div className="mb-1 font-mono text-xs text-slate-200">
+                      {systemInfo.battery.percent ?? 0}%
+                    </div>
+                    <div className="w-full bg-white/[0.05] rounded-full h-2">
+                      <div
+                        className={`bg-emerald-400 h-2 rounded-full transition-all duration-300`}
+                        style={{
+                          width: `${systemInfo.battery.percent ?? 0}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="text-[10px]">
+                      {systemInfo.battery.charging
+                        ? "Şarj oluyor"
+                        : systemInfo.battery.percent === 0
+                          ? "Şarj yok"
+                        : "Şarj değil"}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-[10px] text-slate-500">Pil bilgisi yok</span>
+                )}
+              </div>
+              {/* Ağ */}
+              <div className="rounded-lg border border-white/[0.07] bg-ink-850 p-3">
+                <div className="flex items-center gap-2 mb-2">
+                  <NetworkIcon className="h-3 w-3 text-signal shrink-0" />
+                  <span className="font-mono text-xs text-slate-300">Ağ</span>
+                </div>
+                {systemInfo.network.length > 0 ? (
+                  <ul className="space-y-1 text-xs text-slate-200">
+                    {systemInfo.network.map((n) => (
+                      <li key={n.interface} className="flex justify-between">
+                        <span className="font-mono">{n.interface}</span>
+                        <span className="flex items-center gap-1">
+                          {n.up ? (
+                            <span className="text-emerald-300">●</span>
+                          ) : (
+                            <span className="text-red-400">●</span>
+                          )}
+                          {n.ip || "—"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="text-[10px] text-slate-500">Ağ bilgisi yok</span>
+                )}
+              </div>
+            </div>
+          )}
+          {!systemInfo && !loadingSysInfo && (
+            <p className="mt-3 text-[10px] text-slate-500 text-center">
+              "Yenile" ile sistem bilgisi alınır
+            </p>
+          )}
+        </section>
+
+        {/* Ses Kontrolü */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <VolumeIcon className="h-4 w-4 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">Ses Kontrolü</h3>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void handleSetVolume(muted ? 50 : 0)}
+              disabled={loadingVol}
+              className="p-1.5 hover:bg-white/10 rounded-lg transition"
+            >
+              {muted ? (
+                <VolumeMuteIcon className="h-4 w-4 text-signal" />
+              ) : (
+                <VolumeIcon className="h-4 w-4 text-signal" />
+              )}
+            </button>
+            <div className="flex-1">
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={volume}
+                onChange={(e) => void handleSetVolume(parseInt(e.target.value, 10))}
+                disabled={loadingVol}
+                className="w-full accent-amber-400 h-1 bg-white/[0.05] rounded-lg appearance-none cursor-pointer"
+              />
+              <div className="flex justify-between mt-1 text-[10px] text-slate-500">
+                <span>Sessiz</span>
+                <span>{volume}%</span>
+                <span>Maks</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleSetVolume(Math.min(100, volume + 10))}
+              disabled={loadingVol || volume >= 100}
+              className="text-xs btn-ghost px-2 py-1 hover:bg-white/10"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSetVolume(Math.max(0, volume - 10))}
+              disabled={loadingVol || volume <= 0}
+              className="text-xs btn-ghost px-2 py-1 hover:bg-white/10"
+            >
+              –
+            </button>
+          </div>
+          <p className="mt-2 text-[10px] text-slate-500">
+            pactl / amixer gerekli (PipeWire/PulseAudio veya ALSA)
+          </p>
+        </section>
+
+        {/* Parlaklık Kontrolü */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <BrightnessIcon className="h-4 w-4 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">Parlaklık Kontrolü</h3>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="flex-1">
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={brightness}
+                onChange={(e) =>
+                  void handleSetBrightness(parseInt(e.target.value, 10))
+                }
+                disabled={loadingBrightness}
+                className="w-full accent-blue-400 h-1 bg-white/[0.05] rounded-lg appearance-none cursor-pointer"
+              />
+              <div className="flex justify-between mt-1 text-[10px] text-slate-500">
+                <span>Düşük</span>
+                <span>{brightness}%</span>
+                <span>Yüksek</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleSetBrightness(Math.min(100, brightness + 10))}
+              disabled={loadingBrightness || brightness >= 100}
+              className="text-xs btn-ghost px-2 py-1 hover:bg-white/10"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSetBrightness(Math.max(0, brightness - 10))}
+              disabled={loadingBrightness || brightness <= 0}
+              className="text-xs btn-ghost px-2 py-1 hover:bg-white/10"
+            >
+              –
+            </button>
+          </div>
+          <p className="mt-2 text-[10px] text-slate-500">
+            brightnessctl gerekli (intel_backlight veya acpi_video0)
+          </p>
         </section>
 
         {/* Fare ve Klavye */}

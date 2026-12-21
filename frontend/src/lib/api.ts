@@ -383,6 +383,109 @@ export async function inputKeyboardPress(key: string): Promise<ActionResult> {
 }
 
 // ---------------------------------------------------------------------------
+// v0.4.2: sistem bilgisi — disk, pil, ağ, ses, parlaklık
+// ---------------------------------------------------------------------------
+
+export interface DiskInfo {
+  total_gb: number;
+  used_gb: number;
+  avail_gb: number;
+  pct: number;
+}
+
+export interface BatteryInfo {
+  present: boolean;
+  percent: number | null;
+  charging: boolean;
+}
+
+export interface NetInfo {
+  interface: string;
+  up: boolean;
+  ip: string | null;
+}
+
+export interface SystemInfo {
+  disk: DiskInfo;
+  battery: BatteryInfo;
+  network: NetInfo[];
+}
+
+/** Disk, pil, ağ bilgilerini döner. */
+export async function getSystemInfo(): Promise<SystemInfo | null> {
+  try {
+    return await invoke<SystemInfo>("get_system_info");
+  } catch {
+    return null;
+  }
+}
+
+export interface SetVolumeResponse {
+  success: boolean;
+  error?: string;
+}
+
+export interface SetVolumeRequest {
+  volume: number;
+}
+
+export async function setVolume(req: SetVolumeRequest): Promise<SetVolumeResponse> {
+  return invoke<SetVolumeResponse>("set_volume", { req });
+}
+
+export interface GetVolumeResponse {
+  volume: number;
+  muted: boolean;
+}
+
+export async function getVolume(): Promise<GetVolumeResponse> {
+  return invoke<GetVolumeResponse>("get_volume");
+}
+
+export interface SetBrightnessResponse {
+  success: boolean;
+  error?: string;
+}
+
+export interface SetBrightnessRequest {
+  percent: number;
+}
+
+export async function setBrightness(req: SetBrightnessRequest): Promise<SetBrightnessResponse> {
+  return invoke<SetBrightnessResponse>("set_brightness", { req });
+}
+
+export interface GetBrightnessResponse {
+  percent: number;
+}
+
+export async function getBrightness(): Promise<GetBrightnessResponse> {
+  return invoke<GetBrightnessResponse>("get_brightness");
+}
+
+// ---------------------------------------------------------------------------
+// v0.4.1: doğal dil komut ayrıştırıcı (konuşma + yazışma)
+// ---------------------------------------------------------------------------
+
+export interface ExecuteCommandResponse {
+  action: string; // launch_app | install_dnf | install_flatpak | system_power | open_file | unknown
+  params: Record<string, unknown>;
+  confidence: number;
+  original: string;
+  message: string;
+}
+
+export interface ExecuteCommandRequest {
+  text: string;
+}
+
+/** Türkçe doğal dil cümlesini PC kontrol eylemine dönüştürür.
+ *  Gerçek eylemin frontend tarafından uygun API ile çağrılması gerekir. */
+export async function executeCommand(req: ExecuteCommandRequest): Promise<ExecuteCommandResponse> {
+  return invoke<ExecuteCommandResponse>("execute_command", { req });
+}
+
+// ---------------------------------------------------------------------------
 // v0.4.0: paket / uygulama yükleme (DNF, Flatpak/Flathub, RPM, GitHub clon)
 // Sidecar'daki pkg.* eylemleri execute_action üzerinden yürütülür.
 // install_dnf / install_rpm sudo (level 3), install_flatpak level 2,

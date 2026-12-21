@@ -310,3 +310,67 @@ export function PackageIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+export function VolumeIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 5" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07M17.34 16.34a9 9 0 0 1 0 12.72M14.93 14.93a13 13 0 0 1 0 18.14" />
+    </svg>
+  );
+}
+
+export function VolumeMuteIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 5" />
+      <line x1="23" y1="9" x2="17" y2="15" />
+      <line x1="17" y1="9" x2="23" y2="15" />
+    </svg>
+  );
+}
+
+export function BrightnessIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M12 3a6 6 0 0 0 9 9 6 6 0 0 1-9-9" />
+      <path d="M12 1H3M12 21H3M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h20M21 4.22l-1.42 1.42M21 19.78l-1.42-1.42" />
+    </svg>
+  );
+}
+
+export function BatteryIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <rect x="2" y="7" width="14" height="10" rx="2" ry="2" />
+      <path d="M16 5V3M16 7V5M16 9V5" />
+    </svg>
+  );
+}
+
+export function DiskIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M22 12H2l5.45 6L2 22h20l-5.45-6L22 12z" />
+      <path d="M2 12h20M12 2l-5.45 6L12 22h5.45L12 2z" />
+    </svg>
+  );
+}
+
+export function NetworkIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M5 12h14M12 5l7 7-7 7M5 12l7-7 7 7" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+export function WifiIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M5 12.55a11 11 0 0 1 14.08 0M10.49 18.24a13 13 0 0 1 9.02 0M6.32 21.88a15.4 15.4 0 0 1 7.34 0M4.31 15.29A10.4 10.4 0 0 1 12.59 3M12.59 3A10.4 10.4 0 0 1 20.82 15.29" />
+      <line x1="12.59" y1="3" x2="12.59" y2="21" />
+    </svg>
+  );
+}

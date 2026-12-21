@@ -43,6 +43,14 @@ pub fn run() {
             launch_app,
             open_file,
             open_video,
+            // v0.4.1: doğal dil komut ayrıştırıcı (konuşma + yazışma)
+            execute_command,
+            // v0.4.2: sistem bilgisi — disk, pil, ağ, ses, parlaklık
+            get_system_info,
+            set_volume,
+            get_volume,
+            set_brightness,
+            get_brightness,
         ])
         .setup(|app| {
             let window = app.get_webview_window("main").unwrap();

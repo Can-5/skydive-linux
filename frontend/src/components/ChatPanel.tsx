@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import {
   captureScreen,
+  executeCommand,
+  installDnf,
+  installFlatpak,
+  launchApp,
   onModelToken,
+  openFile,
   sendMessage,
+  systemPower,
   transcribeAudio,
+  type ExecuteCommandResponse,
   type SendMessageResponse,
 } from "../lib/api";
 import {
@@ -51,10 +58,13 @@ const LS_KEY = "skydive.conversations.v1";
 
 const SUGGESTIONS = [
   "Firefox'u aç",
+  "Spotify'ı yükle",
   "Masaüstünün ekran görüntüsünü al",
   "Sistem bilgilerini göster",
   "Açık terminal oturumlarını listele",
   "İndirilenler klasöründeki dosyaları göster",
+  "Bilgisayarı kapat",
+  "Ekranı kilitle",
 ];
 
 function formatTime(ts: number): string {
@@ -250,6 +260,33 @@ export default function ChatPanel({
     }
     setInput("");
     streamedRef.current = "";
+
+    // --- Komut algılama (doğal dil → doğrudan eylem, agent'e gitmeden) ---
+    try {
+      const cmd = await executeCommand({ text });
+      if (cmd.action !== "unknown" && cmd.confidence > 0.5) {
+        const result = await handleCommand(cmd);
+        patchMessages(
+          (ms) => [
+            ...ms,
+            {
+              id: crypto.randomUUID(),
+              role: "system",
+              content: result,
+              timestamp: Date.now(),
+            },
+          ],
+          convId
+        );
+        sendingRef.current = false;
+        setSending(false);
+        inputRef.current?.focus();
+        return;
+      }
+    } catch {
+      /* Komut ayrıştırıcı hatası → normal akışa devam et */
+    }
+
     const placeholderId = crypto.randomUUID();
     streamingIdRef.current = placeholderId;
     patchMessages(
@@ -305,6 +342,47 @@ export default function ChatPanel({
       sendingRef.current = false;
       setSending(false);
       inputRef.current?.focus();
+    }
+  };
+
+  // --- Doğal dil komutunu yürütür (konuşma veya yazışmadan gelen) ---
+  const handleCommand = async (cmd: ExecuteCommandResponse): Promise<string> => {
+    try {
+      switch (cmd.action) {
+        case "launch_app": {
+          const res = await launchApp(String(cmd.params.app));
+          return res.success ? cmd.message : `Hata: ${res.error ?? "bilinmiyor"}`;
+        }
+        case "install_dnf": {
+          const res = await installDnf(String(cmd.params.package));
+          return res.ok
+            ? cmd.message
+            : `Hata: ${res.error ?? "kurulum başarısız"}`;
+        }
+        case "install_flatpak": {
+          const res = await installFlatpak(String(cmd.params.package));
+          return res.ok
+            ? cmd.message
+            : `Hata: ${res.error ?? "kurulum başarısız"}`;
+        }
+        case "system_power": {
+          const action = String(cmd.params.action) as
+            | "shutdown"
+            | "reboot"
+            | "sleep"
+            | "lock";
+          const res = await systemPower({ action });
+          return res.success ? cmd.message : `Hata: ${res.error ?? "işlem başarısız"}`;
+        }
+        case "open_file": {
+          const res = await openFile(String(cmd.params.path));
+          return res.success ? cmd.message : `Hata: ${res.error ?? "dosya açılamadı"}`;
+        }
+        default:
+          return cmd.message;
+      }
+    } catch (err) {
+      return `Komut çalıştırılamadı: ${err instanceof Error ? err.message : String(err)}`;
     }
   };
 
@@ -399,6 +477,29 @@ export default function ChatPanel({
       const b64 = await blobToBase64(blob);
       const text = await transcribeAudio(b64, mime || mimeRef.current);
       if (text.trim()) {
+        // Sesli komut algıla: doğrudan çalıştır, değilse input'a yaz.
+        try {
+          const cmd = await executeCommand({ text });
+          if (cmd.action !== "unknown" && cmd.confidence > 0.5) {
+            const result = await handleCommand(cmd);
+            patchMessages(
+              (ms) => [
+                ...ms,
+                {
+                  id: crypto.randomUUID(),
+                  role: "system",
+                  content: result,
+                  timestamp: Date.now(),
+                },
+              ],
+              storeRef.current.activeId
+            );
+            inputRef.current?.focus();
+            return;
+          }
+        } catch {
+          /* komut ayrıştırıcı hatası → input'a yaz */
+        }
         setInput((prev) =>
           prev.trim() ? `${prev.trim()} ${text.trim()}` : text.trim()
         );

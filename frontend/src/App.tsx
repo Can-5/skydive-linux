@@ -27,7 +27,7 @@ import {
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { PhysicalPosition } from "@tauri-apps/api/dpi";
 
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.4.1";
 
 const LEVEL_META: Record<
   PermissionLevel,

@@ -1,6 +1,6 @@
 {
   "productName": "SkyDive Linux",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "identifier": "com.skydive.linux",
   "build": {
     "beforeBuildCommand": "npm run build",
@@ -30,7 +30,7 @@
         "decorations": false,
         "skipTaskbar": true,
         "focus": false,
-        "visible": false
+        "visible": true
       }
     ],
     "security": {

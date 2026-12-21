@@ -1117,6 +1117,417 @@ pub async fn open_video(req: OpenVideoRequest) -> Result<OpenVideoResponse, Stri
     }
 }
 
+// ---------------------------------------------------------------------------
+// v0.4.1: Doğal dil komut ayrıştırıcı (konuşma + yazışma)
+// "firefox aç", "spotify'ı yükle", "kapat", "yeniden başlat", "uyku", "kilitle"
+// Döndürür: { action, params, confidence, original }; frontend uygun API'yi çağırır.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct ExecuteCommandRequest {
+    pub text: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExecuteCommandResponse {
+    pub action: String, // launch_app | install_dnf | install_flatpak | system_power | open_file | unknown
+    pub params: serde_json::Value,
+    pub confidence: f64,
+    pub original: String,
+    pub message: String, // insan okunabilir Türkçe açıklama
+}
+
+/// Türkçe doğal dil cümlesini PC kontrol eylemine dönüştürür.
+#[tauri::command]
+pub async fn execute_command(req: ExecuteCommandRequest) -> Result<ExecuteCommandResponse, String> {
+    let t = req.text.trim();
+    let lower = t.to_lowercase();
+
+    // Yardımcı: cümlenin sonundan bir ekini çıkarır.
+    let strip_suffix = |s: &str, suffix: &str| -> Option<String> {
+        let s = s.trim();
+        if let Some(rest) = s.strip_suffix(suffix) {
+            let rest = rest.trim();
+            if !rest.is_empty() {
+                return Some(rest.to_string());
+            }
+        }
+        None
+    };
+
+    // --- Uygulama aç: "<uygulama> aç" / "<uygulama>'ı aç" / "<uygulama>yi aç" ---
+    for suffix in [" aç", "'ı aç", "i aç", "u aç", "ye aç", "yi aç"] {
+        if let Some(app) = strip_suffix(&lower, suffix) {
+            let app = app.trim();
+            if !app.is_empty() {
+                return Ok(ExecuteCommandResponse {
+                    action: "launch_app".to_string(),
+                    params: serde_json::json!({ "app": app }),
+                    confidence: 0.92,
+                    original: t.to_string(),
+                    message: format!("{} açılıyor…", app),
+                });
+            }
+        }
+    }
+
+    // --- Paket yükle (DNF): "<paket> yükle" / "<paket> kur" / "<paket>'ı yükle" ---
+    for suffix in [" yükle", " kur", "'ı yükle", "i yükle", "u yükle", "yi yükle"] {
+        if let Some(pkg) = strip_suffix(&lower, suffix) {
+            let pkg = pkg.trim();
+            if !pkg.is_empty() {
+                // Flatpak ID'leri (nokta içerir, örn. org.mozilla.firefox) flatpak ile kurulur.
+                let method = if pkg.contains('.') && !pkg.contains(' ') {
+                    "install_flatpak"
+                } else {
+                    "install_dnf"
+                };
+                return Ok(ExecuteCommandResponse {
+                    action: method.to_string(),
+                    params: serde_json::json!({ "package": pkg }),
+                    confidence: 0.90,
+                    original: t.to_string(),
+                    message: format!("{} yükleniyor… (bu işlem sudo şifresi gerektirebilir)", pkg),
+                });
+            }
+        }
+    }
+
+    // --- Sistem gücü ---
+    if lower.contains("kapat") || lower.contains("şut down") || lower.contains("shutdown") {
+        return Ok(ExecuteCommandResponse {
+            action: "system_power".to_string(),
+            params: serde_json::json!({ "action": "shutdown" }),
+            confidence: 0.95,
+            original: t.to_string(),
+            message: "Bilgisayar kapatılıyor…".to_string(),
+        });
+    }
+    if lower.contains("yeniden başlat") || lower.contains("reboot") {
+        return Ok(ExecuteCommandResponse {
+            action: "system_power".to_string(),
+            params: serde_json::json!({ "action": "reboot" }),
+            confidence: 0.95,
+            original: t.to_string(),
+            message: "Sistem yeniden başlatılıyor…".to_string(),
+        });
+    }
+    if lower.contains("uyku") || lower.contains("suspend") || lower.contains("sleep") {
+        return Ok(ExecuteCommandResponse {
+            action: "system_power".to_string(),
+            params: serde_json::json!({ "action": "sleep" }),
+            confidence: 0.90,
+            original: t.to_string(),
+            message: "Sistem uyku moduna alınıyor…".to_string(),
+        });
+    }
+    if lower.contains("kilitle") || lower.contains("lock") {
+        return Ok(ExecuteCommandResponse {
+            action: "system_power".to_string(),
+            params: serde_json::json!({ "action": "lock" }),
+            confidence: 0.90,
+            original: t.to_string(),
+            message: "Ekran kilitleniyor…".to_string(),
+        });
+    }
+
+    // --- Dosya aç: "dosya aç <yol>" ---
+    if let Some(path) = lower.strip_prefix("dosya aç ").or_else(|| lower.strip_prefix("dosya aç")) {
+        let path = path.trim();
+        if !path.is_empty() {
+            return Ok(ExecuteCommandResponse {
+                action: "open_file".to_string(),
+                params: serde_json::json!({ "path": path }),
+                confidence: 0.85,
+                original: t.to_string(),
+                message: format!("{} dosyası açılıyor…", path),
+            });
+        }
+    }
+
+    Ok(ExecuteCommandResponse {
+        action: "unknown".to_string(),
+        params: serde_json::json!({}),
+        confidence: 0.0,
+        original: t.to_string(),
+        message: "Bu komutu anlayamadım. Örnek: 'firefox aç', 'spotify'ı yükle', 'kapat'".to_string(),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// v0.4.2: Sistem bilgisi — disk, pil, ağ, ses, parlaklık
+// ---------------------------------------------------------------------------
+
+/// Disk kullanımı (df -h biçiminde, kök dosya sistemi).
+#[derive(Debug, Serialize)]
+pub struct DiskInfo {
+    pub total_gb: f64,
+    pub used_gb: f64,
+    pub avail_gb: f64,
+    pub pct: f64,
+}
+
+/// Pil durumu.
+#[derive(Debug, Serialize)]
+pub struct BatteryInfo {
+    pub present: bool,
+    pub percent: Option<u8>,
+    pub charging: bool,
+}
+
+/// Ağ arayüzü durumu.
+#[derive(Debug, Serialize)]
+pub struct NetInfo {
+    pub interface: String,
+    pub up: bool,
+    pub ip: Option<String>,
+}
+
+/// Birleşik sistem özeti (Dynamic Island + sistem bilgisi paneli için).
+#[derive(Debug, Serialize)]
+pub struct SystemInfo {
+    pub disk: DiskInfo,
+    pub battery: BatteryInfo,
+    pub network: Vec<NetInfo>,
+}
+
+/// /sys/class/power_supply/ altından pil yüzdesini ve şarj durumunu okur.
+fn read_battery() -> BatteryInfo {
+    let supply_dir = match std::fs::read_dir("/sys/class/power_supply") {
+        Ok(d) => d,
+        Err(_) => return BatteryInfo { present: false, percent: None, charging: false },
+    };
+    let mut present = false;
+    let mut percent: Option<u8> = None;
+    let mut charging = false;
+    for entry in supply_dir.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with("BAT") && !name.starts_with("battery") {
+            continue;
+        }
+        present = true;
+        let cap_path = entry.path().join("capacity");
+        if let Ok(cap) = std::fs::read_to_string(&cap_path) {
+            percent = cap.trim().parse::<u8>().ok();
+        }
+        let status_path = entry.path().join("status");
+        if let Ok(status) = std::fs::read_to_string(&status_path) {
+            charging = status.trim().to_lowercase() == "charging";
+        }
+    }
+    BatteryInfo { present, percent, charging }
+}
+
+/// Disk kullanımını okur (kök dosya sistemi için).
+fn read_disk() -> DiskInfo {
+    let output = Command::new("df")
+        .args(["-B1", "/"])
+        .output();
+    let Ok(out) = output else {
+        return DiskInfo { total_gb: 0.0, used_gb: 0.0, avail_gb: 0.0, pct: 0.0 };
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines = text.lines();
+    lines.next(); // skip header
+    if let Some(line) = lines.next() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 5 {
+            let total: u64 = parts[1].parse().unwrap_or(0);
+            let used: u64 = parts[2].parse().unwrap_or(0);
+            let avail: u64 = parts[3].parse().unwrap_or(0);
+            let pct_str = parts[4].trim_end_matches('%');
+            let pct: f64 = pct_str.parse().unwrap_or(0.0);
+            return DiskInfo {
+                total_gb: total as f64 / 1_073_741_824.0,
+                used_gb: used as f64 / 1_073_741_824.0,
+                avail_gb: avail as f64 / 1_073_741_824.0,
+                pct,
+            };
+        }
+    }
+    DiskInfo { total_gb: 0.0, used_gb: 0.0, avail_gb: 0.0, pct: 0.0 }
+}
+
+/// Ağ arayüzlerini okur (/sys/class/net + ip addr).
+fn read_network() -> Vec<NetInfo> {
+    let mut nets: Vec<NetInfo> = Vec::new();
+    let net_dir = match std::fs::read_dir("/sys/class/net") {
+        Ok(d) => d,
+        Err(_) => return nets,
+    };
+    for entry in net_dir.flatten() {
+        let iface = entry.file_name().to_string_lossy().to_string();
+        if iface == "lo" {
+            continue;
+        }
+        let up = std::fs::read_to_string(entry.path().join("operstate"))
+            .map(|s| s.trim() == "up")
+            .unwrap_or(false);
+        // IP adresi için ip komutu dene.
+        let ip = Command::new("ip")
+            .args(["-4", "addr", "show", &iface])
+            .output()
+            .ok()
+            .and_then(|o| Some(String::from_utf8_lossy(&o.stdout).to_string()))
+            .and_then(|text| {
+                text.split("inet ")
+                    .nth(1)
+                    .and_then(|s| s.split('/').next())
+                    .map(|s| s.trim().to_string())
+            });
+        nets.push(NetInfo { interface: iface, up, ip });
+    }
+    nets
+}
+
+/// Tauri command: disk, pil, ağ bilgilerini döner.
+#[tauri::command]
+pub async fn get_system_info() -> Result<SystemInfo, String> {
+    Ok(SystemInfo {
+        disk: read_disk(),
+        battery: read_battery(),
+        network: read_network(),
+    })
+}
+
+/// Ses seviyesini ayarlar (pactl/amixer üzerinden, 0-100).
+#[derive(Debug, Deserialize)]
+pub struct SetVolumeRequest {
+    pub volume: u8,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SetVolumeResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn set_volume(req: SetVolumeRequest) -> Result<SetVolumeResponse, String> {
+    let vol = req.volume.clamp(0, 100);
+    // Önce pactl (PipeWire/PulseAudio), sonra amixer (ALSA).
+    let result = Command::new("pactl")
+        .args(["set-sink-volume", "@DEFAULT_SINK@", &format!("{}%", vol)])
+        .status();
+    if let Ok(status) = result {
+        if status.success() {
+            return Ok(SetVolumeResponse { success: true, error: None });
+        }
+    }
+    let result2 = Command::new("amixer")
+        .args(["sset", "Master", &format!("{}%", vol)])
+        .status();
+    match result2 {
+        Ok(status) if status.success() => Ok(SetVolumeResponse { success: true, error: None }),
+        Ok(status) => Ok(SetVolumeResponse {
+            success: false,
+            error: Some(format!("ses ayarlanamadı (çıkış kodu: {})", status)),
+        }),
+        Err(e) => Ok(SetVolumeResponse {
+            success: false,
+            error: Some(format!("ses komutu çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Ses seviyesini döner (pactl/amixer üzerinden).
+#[derive(Debug, Serialize)]
+pub struct GetVolumeResponse {
+    pub volume: u8,
+    pub muted: bool,
+}
+
+#[tauri::command]
+pub async fn get_volume() -> Result<GetVolumeResponse, String> {
+    // pactl
+    let output = Command::new("pactl")
+        .args(["get-sink-volume", "@DEFAULT_SINK@", "--format", "json"])
+        .output();
+    if let Ok(out) = output {
+        let text = String::from_utf8_lossy(&out.stdout);
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(vol) = v.get("volume").and_then(|v| v.as_u64()) {
+                return Ok(GetVolumeResponse { volume: vol as u8, muted: false });
+            }
+        }
+    }
+    // amixer fallback
+    let output = Command::new("amixer")
+        .args(["get", "Master"])
+        .output();
+    if let Ok(out) = output {
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            if line.contains("[") {
+                if let Some(pct) = line.split('[').nth(1).and_then(|s| s.split(']').next()).and_then(|s| s.trim_end_matches('%').parse::<u8>().ok()) {
+                    let muted = line.contains("[off]");
+                    return Ok(GetVolumeResponse { volume: pct, muted });
+                }
+            }
+        }
+    }
+    Ok(GetVolumeResponse { volume: 0, muted: true })
+}
+
+/// Ekran parlaklığını ayarlar (brightnessctl üzerinden, 0-100).
+#[derive(Debug, Deserialize)]
+pub struct SetBrightnessRequest {
+    pub percent: u8,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SetBrightnessResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn set_brightness(req: SetBrightnessRequest) -> Result<SetBrightnessResponse, String> {
+    let pct = req.percent.clamp(0, 100);
+    let result = Command::new("brightnessctl")
+        .args(["set", &format!("{}%", pct)])
+        .status();
+    match result {
+        Ok(status) if status.success() => Ok(SetBrightnessResponse { success: true, error: None }),
+        Ok(status) => Ok(SetBrightnessResponse {
+            success: false,
+            error: Some(format!("parlaklık ayarlanamadı (çıkış kodu: {})", status)),
+        }),
+        Err(e) => Ok(SetBrightnessResponse {
+            success: false,
+            error: Some(format!("brightnessctl çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Ekran parlaklığını döner (brightnessctl üzerinden).
+#[derive(Debug, Serialize)]
+pub struct GetBrightnessResponse {
+    pub percent: u8,
+}
+
+#[tauri::command]
+pub async fn get_brightness() -> Result<GetBrightnessResponse, String> {
+    let output = Command::new("brightnessctl")
+        .args(["get"])
+        .output();
+    if let Ok(out) = output {
+        let text = String::from_utf8_lossy(&out.stdout);
+        if let Ok(val) = text.trim().parse::<u32>() {
+            // brightnessctl raw değer; max değeri de almaya çalışalım.
+            let max_out = Command::new("brightnessctl").args(["max"]).output();
+            if let Ok(mo) = max_out {
+                if let Ok(max) = String::from_utf8_lossy(&mo.stdout).trim().parse::<u32>() {
+                    if max > 0 {
+                        return Ok(GetBrightnessResponse { percent: ((val as f64 / max as f64) * 100.0) as u8 });
+                    }
+                }
+            }
+        }
+    }
+    Ok(GetBrightnessResponse { percent: 0 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
