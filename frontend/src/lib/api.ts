@@ -381,3 +381,87 @@ export async function inputKeyboardType(text: string): Promise<ActionResult> {
 export async function inputKeyboardPress(key: string): Promise<ActionResult> {
   return executeAction("executor.keyboard_press", { key });
 }
+
+// ---------------------------------------------------------------------------
+// v0.4.0: paket / uygulama yükleme (DNF, Flatpak/Flathub, RPM, GitHub clon)
+// Sidecar'daki pkg.* eylemleri execute_action üzerinden yürütülür.
+// install_dnf / install_rpm sudo (level 3), install_flatpak level 2,
+// clone_github level 1 gerektirir. Sidecar dry_run=False iken gerçek
+// sistem mutasyonu yapar; aksi halde sadece simüle eder.
+// ---------------------------------------------------------------------------
+
+export interface InstallResult {
+  ok: boolean;
+  method: "dnf" | "flatpak" | "rpm" | "git";
+  target: string;
+  detail: string;
+  error?: string;
+}
+
+function parseInstallOutput(output: string | undefined): {
+  detail: string;
+  error?: string;
+} {
+  let detail = "";
+  let error: string | undefined;
+  if (output) {
+    try {
+      const parsed = JSON.parse(output);
+      detail = typeof parsed.detail === "string" ? parsed.detail : "";
+      if (typeof parsed.error === "string" && parsed.error) error = parsed.error;
+    } catch {
+      detail = output;
+    }
+  }
+  return { detail, error };
+}
+
+async function installPkg(
+  action: string,
+  method: InstallResult["method"],
+  payload: Record<string, unknown>
+): Promise<InstallResult> {
+  const res = await executeAction(action, payload);
+  const { detail, error } = parseInstallOutput(res.output);
+  return {
+    ok: res.success,
+    method,
+    target: String(
+      payload.package ?? payload.rpm_path ?? payload.repo_url ?? ""
+    ),
+    detail,
+    error: error ?? (res.success ? undefined : res.error),
+  };
+}
+
+/** DNF ile paket kur (sudo gerektirir). */
+export async function installDnf(package_: string): Promise<InstallResult> {
+  return installPkg("pkg.install_dnf", "dnf", { package: package_ });
+}
+
+/** Flatpak/Flathub'dan paket kur. */
+export async function installFlatpak(
+  package_: string,
+  remote = "flathub"
+): Promise<InstallResult> {
+  return installPkg("pkg.install_flatpak", "flatpak", {
+    package: package_,
+    remote,
+  });
+}
+
+/** Yerel .rpm dosyasını dnf localinstall ile kur (sudo gerektirir). */
+export async function installRpm(rpmPath: string): Promise<InstallResult> {
+  return installPkg("pkg.install_rpm", "rpm", { rpm_path: rpmPath });
+}
+
+/** GitHub deposunu klonla. */
+export async function cloneGithub(
+  repoUrl: string,
+  dest?: string
+): Promise<InstallResult> {
+  return installPkg("pkg.clone_github", "git", {
+    repo_url: repoUrl,
+    ...(dest ? { dest } : {}),
+  });
+}

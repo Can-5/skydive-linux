@@ -1,6 +1,6 @@
 {
   "productName": "SkyDive Linux",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "identifier": "com.skydive.linux",
   "build": {
     "beforeBuildCommand": "npm run build",
@@ -16,6 +16,21 @@
         "height": 800,
         "resizable": true,
         "fullscreen": false
+      },
+      {
+        "label": "dynamic-island",
+        "title": "Dynamic Island",
+        "url": "/?island",
+        "width": 460,
+        "height": 80,
+        "resizable": false,
+        "fullscreen": false,
+        "alwaysOnTop": true,
+        "transparent": true,
+        "decorations": false,
+        "skipTaskbar": true,
+        "focus": false,
+        "visible": false
       }
     ],
     "security": {

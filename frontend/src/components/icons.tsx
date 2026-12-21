@@ -300,3 +300,13 @@ export function VideoIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+export function PackageIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M13 9V3.5L18.5 9H13z" />
+      <path d="M2 18h20a1 1 0 0 0 1-1v-6a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1z" />
+      <path d="M12 3L2 21h20L12 3z" />
+    </svg>
+  );
+}

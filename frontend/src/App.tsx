@@ -24,6 +24,8 @@ import {
   onSidecarEvent,
   type PermissionLevel,
 } from "./lib/api";
+import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { PhysicalPosition } from "@tauri-apps/api/dpi";
 
 const APP_VERSION = "0.2.0";
 
@@ -62,6 +64,7 @@ function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [pcControlOpen, setPcControlOpen] = useState(false);
+  const [islandVisible, setIslandVisible] = useState(false);
   const [toasts, setToasts] = useState<
     Array<{ id: string; message: string; kind: "info" | "error" }>
   >([]);
@@ -165,6 +168,37 @@ function App() {
       );
     } finally {
       setCapturing(false);
+    }
+  };
+
+  const toggleIsland = async () => {
+    const win = await WebviewWindow.getByLabel("dynamic-island");
+    if (!win) return;
+    if (islandVisible) {
+      await win.hide();
+      setIslandVisible(false);
+      return;
+    }
+    try {
+      await positionIsland();
+      await win.show();
+      setIslandVisible(true);
+    } catch (err) {
+      console.error("Dynamic Island gösterilemedi:", err);
+    }
+  };
+
+  const positionIsland = async () => {
+    const win = await WebviewWindow.getByLabel("dynamic-island");
+    if (!win) return;
+    try {
+      const sw = window.screen.width;
+      const sh = window.screen.height;
+      const x = Math.round((sw - 460) / 2);
+      const y = Math.round(sh * 0.02);
+      await win.setPosition(new PhysicalPosition(x, y));
+    } catch {
+      /* konumlandırma isteğe bağlıdır */
     }
   };
 
@@ -337,6 +371,18 @@ function App() {
             className="icon-btn"
           >
             <ActivityIcon className="h-[18px] w-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleIsland}
+            aria-label="Dynamic Island"
+            title={islandVisible ? "Dynamic Island'ı gizle" : "Dynamic Island'ı göster"}
+            className="icon-btn"
+          >
+            <div className="h-5 w-5 rounded-full border border-white/[0.2] bg-white/[0.12] flex items-center justify-center">
+              <span className="text-[10px] font-bold text-slate-200">DI</span>
+            </div>
           </button>
         </div>
       </header>

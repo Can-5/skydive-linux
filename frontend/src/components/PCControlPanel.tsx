@@ -10,9 +10,15 @@ import {
   inputMouseClick,
   inputKeyboardType,
   inputKeyboardPress,
+  installDnf,
+  installFlatpak,
+  installRpm,
+  cloneGithub,
+  type InstallResult,
 } from "../lib/api";
 import {
   ActivityIcon,
+  PackageIcon,
   PowerIcon,
   PowerOffIcon,
   RestartIcon,
@@ -71,6 +77,13 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
   const [keyPress, setKeyPress] = useState("");
   const [lastResult, setLastResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [resultExpires, setResultExpires] = useState(0);
+
+  /* Paket yükleme state'i */
+  const [dnfInput, setDnfInput] = useState("");
+  const [flatpakInput, setFlatpakInput] = useState("");
+  const [rpmInput, setRpmInput] = useState("");
+  const [githubInput, setGithubInput] = useState("");
+  const [installLoading, setInstallLoading] = useState(false);
 
   const showResult = (ok: boolean, message: string) => {
     setLastResult({ ok, message });
@@ -245,6 +258,53 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
       showResult(false, err instanceof Error ? err.message : "Tuş hatası");
     }
   };
+
+  /* Paket yükleme yardımcıısı (tek bildirim alanını kullanır) */
+  const runInstall = async (
+    label: string,
+    fn: () => Promise<InstallResult>,
+    clearInput: () => void
+  ) => {
+    setInstallLoading(true);
+    try {
+      const res = await fn();
+      const msg = res.ok
+        ? `Yüklendi${res.target ? ": " + res.target : ""}${
+            res.detail ? " — " + res.detail : ""
+          }`
+        : res.error ?? `${label} başarısız`;
+      showResult(res.ok, msg);
+      if (res.ok) clearInput();
+    } catch (err) {
+      showResult(false, err instanceof Error ? err.message : `${label} hatası`);
+    } finally {
+      setInstallLoading(false);
+    }
+  };
+
+  const handleInstallDnf = () =>
+    runInstall(
+      "DNF",
+      () => installDnf(dnfInput.trim()),
+      () => setDnfInput("")
+    );
+
+  const handleInstallFlatpak = () =>
+    runInstall(
+      "Flatpak",
+      () => installFlatpak(flatpakInput.trim()),
+      () => setFlatpakInput("")
+    );
+
+  const handleInstallRpm = () =>
+    runInstall("RPM", () => installRpm(rpmInput.trim()), () => setRpmInput(""));
+
+  const handleCloneGithub = () =>
+    runInstall(
+      "GitHub",
+      () => cloneGithub(githubInput.trim()),
+      () => setGithubInput("")
+    );
 
   return (
     <div
@@ -472,6 +532,95 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
               />
               <button type="button" onClick={handleOpenVideo} className="btn-signal text-xs px-3">
                 Aç
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Paket / Uygulama Yükle */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <PackageIcon className="h-4 w-4 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">
+              Paket / Uygulama Yükle
+            </h3>
+          </div>
+          <p className="mb-3 text-xs text-slate-500">
+            Gerçek kurum için uygun yetki seviyesi gerekir (DNF/RPM =
+            level 3/sudo, Flatpak = level 2). Sidecar dry-run iken sadece
+            simüle eder.
+          </p>
+          <div className="space-y-2">
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="Paket adı (ör. firefox)"
+                value={dnfInput}
+                onChange={(e) => setDnfInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleInstallDnf()}
+                className="min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-ink-850 px-3 py-2 font-mono text-sm text-slate-200 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleInstallDnf}
+                disabled={installLoading}
+                className="btn-signal text-xs px-3"
+              >
+                {installLoading ? "Yükleniyor…" : "DNF Kur"}
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="Paket kimliği (ör. org.mozilla.firefox)"
+                value={flatpakInput}
+                onChange={(e) => setFlatpakInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleInstallFlatpak()}
+                className="min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-ink-850 px-3 py-2 font-mono text-sm text-slate-200 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleInstallFlatpak}
+                disabled={installLoading}
+                className="btn-signal text-xs px-3"
+              >
+                {installLoading ? "Yükleniyor…" : "Flatpak Kur"}
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="/yol/to/paket.rpm"
+                value={rpmInput}
+                onChange={(e) => setRpmInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleInstallRpm()}
+                className="min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-ink-850 px-3 py-2 font-mono text-sm text-slate-200 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleInstallRpm}
+                disabled={installLoading}
+                className="btn-signal text-xs px-3"
+              >
+                {installLoading ? "Yükleniyor…" : "RPM Kur"}
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="https://github.com/kullanici/depo"
+                value={githubInput}
+                onChange={(e) => setGithubInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleCloneGithub()}
+                className="min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-ink-850 px-3 py-2 font-mono text-sm text-slate-200 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleCloneGithub}
+                disabled={installLoading}
+                className="btn-signal text-xs px-3"
+              >
+                {installLoading ? "Yükleniyor…" : "Klonla"}
               </button>
             </div>
           </div>
