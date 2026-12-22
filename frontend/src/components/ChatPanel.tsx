@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import {
   captureScreen,
+  chatWith,
+  DEFAULT_BASE_URL,
+  executeCommand,
+  installDnf,
+  installFlatpak,
+  launchApp,
   onModelToken,
+  openFile,
   sendMessage,
+  systemPower,
   transcribeAudio,
+  type ExecuteCommandResponse,
   type SendMessageResponse,
 } from "../lib/api";
 import {
@@ -16,6 +25,7 @@ import {
   RefreshIcon,
   SendIcon,
   TrashIcon,
+  XIcon,
   ZapIcon,
 } from "./icons";
 import Markdown from "./Markdown";
@@ -49,12 +59,37 @@ export interface ChatPanelProps {
 
 const LS_KEY = "skydive.conversations.v1";
 
+/** Grup sohbeti üyesi: bir model/sağlayıcı. Anahtar yalnızca bu cihazda saklanır. */
+interface GroupMember {
+  id: string;
+  name: string;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
+
+const GROUP_LS_KEY = "skydive.groupMembers.v1";
+
+function loadGroupMembers(): GroupMember[] {
+  try {
+    const raw = localStorage.getItem(GROUP_LS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as GroupMember[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 const SUGGESTIONS = [
   "Firefox'u aç",
+  "Spotify'ı yükle",
   "Masaüstünün ekran görüntüsünü al",
   "Sistem bilgilerini göster",
   "Açık terminal oturumlarını listele",
   "İndirilenler klasöründeki dosyaları göster",
+  "Bilgisayarı kapat",
+  "Ekranı kilitle",
 ];
 
 function formatTime(ts: number): string {
@@ -123,6 +158,42 @@ export default function ChatPanel({
   const [recording, setRecording] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  // Grup sohbeti (AI grubu): açıkken mesaj her üyeye sırayla gider.
+  const [groupOn, setGroupOn] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [members, setMembers] = useState<GroupMember[]>(() => loadGroupMembers());
+  const [newMemberName, setNewMemberName] = useState("");
+  const [newMemberModel, setNewMemberModel] = useState("");
+  const [newMemberBase, setNewMemberBase] = useState("");
+  const [newMemberKey, setNewMemberKey] = useState("");
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GROUP_LS_KEY, JSON.stringify(members));
+    } catch {
+      /* üye listesi bellekte yaşamaya devam eder */
+    }
+  }, [members]);
+
+  const addMember = () => {
+    const model = newMemberModel.trim();
+    if (!model) return;
+    const member: GroupMember = {
+      id: crypto.randomUUID(),
+      name: newMemberName.trim() || model,
+      baseUrl: newMemberBase.trim() || DEFAULT_BASE_URL,
+      model,
+      apiKey: newMemberKey.trim(),
+    };
+    setMembers((ms) => [...ms, member]);
+    setNewMemberName("");
+    setNewMemberModel("");
+    setNewMemberBase("");
+    setNewMemberKey("");
+  };
+
+  const removeMember = (id: string) =>
+    setMembers((ms) => ms.filter((m) => m.id !== id));
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -250,6 +321,81 @@ export default function ChatPanel({
     }
     setInput("");
     streamedRef.current = "";
+
+    // --- Komut algılama (doğal dil → doğrudan eylem, agent'e gitmeden) ---
+    try {
+      const cmd = await executeCommand({ text });
+      if (cmd.action !== "unknown" && cmd.confidence > 0.5) {
+        const result = await handleCommand(cmd);
+        patchMessages(
+          (ms) => [
+            ...ms,
+            {
+              id: crypto.randomUUID(),
+              role: "system",
+              content: result,
+              timestamp: Date.now(),
+            },
+          ],
+          convId
+        );
+        sendingRef.current = false;
+        setSending(false);
+        inputRef.current?.focus();
+        return;
+      }
+    } catch {
+      /* Komut ayrıştırıcı hatası → normal akışa devam et */
+    }
+
+    // --- Grup sohbeti: mesajı her üyeye sırayla gönder, cevapları alt alta ekle ---
+    if (groupOn && members.length > 0) {
+      try {
+        for (const member of members) {
+          try {
+            const reply = await chatWith({
+              baseUrl: member.baseUrl || DEFAULT_BASE_URL,
+              model: member.model,
+              apiKey: member.apiKey || undefined,
+              message: text,
+            });
+            patchMessages(
+              (ms) => [
+                ...ms,
+                {
+                  id: crypto.randomUUID(),
+                  role: "agent",
+                  content: `**${member.name}** · \`${member.model}\`\n\n${reply || "—"}`,
+                  timestamp: Date.now(),
+                },
+              ],
+              convId
+            );
+          } catch (err) {
+            patchMessages(
+              (ms) => [
+                ...ms,
+                {
+                  id: crypto.randomUUID(),
+                  role: "system",
+                  content: `Bağlantı hatası — ${member.name} (${member.model}): ${
+                    err instanceof Error ? err.message : String(err)
+                  }`,
+                  timestamp: Date.now(),
+                },
+              ],
+              convId
+            );
+          }
+        }
+      } finally {
+        sendingRef.current = false;
+        setSending(false);
+        inputRef.current?.focus();
+      }
+      return;
+    }
+
     const placeholderId = crypto.randomUUID();
     streamingIdRef.current = placeholderId;
     patchMessages(
@@ -305,6 +451,47 @@ export default function ChatPanel({
       sendingRef.current = false;
       setSending(false);
       inputRef.current?.focus();
+    }
+  };
+
+  // --- Doğal dil komutunu yürütür (konuşma veya yazışmadan gelen) ---
+  const handleCommand = async (cmd: ExecuteCommandResponse): Promise<string> => {
+    try {
+      switch (cmd.action) {
+        case "launch_app": {
+          const res = await launchApp(String(cmd.params.app));
+          return res.success ? cmd.message : `Hata: ${res.error ?? "bilinmiyor"}`;
+        }
+        case "install_dnf": {
+          const res = await installDnf(String(cmd.params.package));
+          return res.ok
+            ? cmd.message
+            : `Hata: ${res.error ?? "kurulum başarısız"}`;
+        }
+        case "install_flatpak": {
+          const res = await installFlatpak(String(cmd.params.package));
+          return res.ok
+            ? cmd.message
+            : `Hata: ${res.error ?? "kurulum başarısız"}`;
+        }
+        case "system_power": {
+          const action = String(cmd.params.action) as
+            | "shutdown"
+            | "reboot"
+            | "sleep"
+            | "lock";
+          const res = await systemPower({ action });
+          return res.success ? cmd.message : `Hata: ${res.error ?? "işlem başarısız"}`;
+        }
+        case "open_file": {
+          const res = await openFile(String(cmd.params.path));
+          return res.success ? cmd.message : `Hata: ${res.error ?? "dosya açılamadı"}`;
+        }
+        default:
+          return cmd.message;
+      }
+    } catch (err) {
+      return `Komut çalıştırılamadı: ${err instanceof Error ? err.message : String(err)}`;
     }
   };
 
@@ -399,6 +586,29 @@ export default function ChatPanel({
       const b64 = await blobToBase64(blob);
       const text = await transcribeAudio(b64, mime || mimeRef.current);
       if (text.trim()) {
+        // Sesli komut algıla: doğrudan çalıştır, değilse input'a yaz.
+        try {
+          const cmd = await executeCommand({ text });
+          if (cmd.action !== "unknown" && cmd.confidence > 0.5) {
+            const result = await handleCommand(cmd);
+            patchMessages(
+              (ms) => [
+                ...ms,
+                {
+                  id: crypto.randomUUID(),
+                  role: "system",
+                  content: result,
+                  timestamp: Date.now(),
+                },
+              ],
+              storeRef.current.activeId
+            );
+            inputRef.current?.focus();
+            return;
+          }
+        } catch {
+          /* komut ayrıştırıcı hatası → input'a yaz */
+        }
         setInput((prev) =>
           prev.trim() ? `${prev.trim()} ${text.trim()}` : text.trim()
         );
@@ -707,6 +917,22 @@ export default function ChatPanel({
               >
                 📷 Ekran görüntüsü al
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGroupOpen((o) => !o);
+                  if (!groupOn) setGroupOn(true);
+                }}
+                aria-pressed={groupOn}
+                title="Aynı mesajı birden çok model/sağlayıcıya gönder"
+                className={`rounded-full border px-3 py-1.5 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70 ${
+                  groupOn
+                    ? "border-amber-400/60 bg-amber-400/15 text-amber-200"
+                    : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-amber-400/50 hover:bg-amber-400/10 hover:text-amber-200"
+                }`}
+              >
+                👥 Grup sohbeti{groupOn ? ` (${members.length} üye)` : ""}
+              </button>
               {[
                 "Sistem bilgilerini göster",
                 "Açık terminal oturumlarını listele",
@@ -737,6 +963,98 @@ export default function ChatPanel({
                 <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
                 Kaydediliyor… durdurmak için mikrofona tekrar tıkla
               </p>
+            )}
+
+            {groupOpen && (
+              <div className="mb-3 rounded-xl border border-amber-400/25 bg-amber-400/[0.04] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-amber-200">
+                    Grup sohbeti {groupOn ? "açık" : "kapalı"} — mesajın{" "}
+                    {members.length} üyeye sırayla gönderilir.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setGroupOn((v) => !v)}
+                    className="btn-ghost !px-2.5 !py-1 text-[11px]"
+                  >
+                    {groupOn ? "Kapat" : "Aç"}
+                  </button>
+                </div>
+                {members.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {members.map((m) => (
+                      <span
+                        key={m.id}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-1 font-mono text-[11px] text-slate-200"
+                        title={`${m.baseUrl}`}
+                      >
+                        {m.name} · {m.model}
+                        <button
+                          type="button"
+                          onClick={() => removeMember(m.id)}
+                          aria-label={`${m.name} üyesini kaldır`}
+                          className="text-slate-500 hover:text-red-300"
+                        >
+                          <XIcon className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <input
+                    type="text"
+                    value={newMemberName}
+                    onChange={(e) => setNewMemberName(e.target.value)}
+                    placeholder="Üye adı (ör. GPT)"
+                    className="field-input !px-2.5 !py-1.5 font-mono text-xs"
+                    aria-label="Grup üyesi adı"
+                  />
+                  <input
+                    type="text"
+                    value={newMemberModel}
+                    onChange={(e) => setNewMemberModel(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addMember();
+                      }
+                    }}
+                    placeholder="Model (ör. llama3.1)"
+                    className="field-input !px-2.5 !py-1.5 font-mono text-xs"
+                    aria-label="Grup üyesi modeli"
+                  />
+                  <input
+                    type="text"
+                    value={newMemberBase}
+                    onChange={(e) => setNewMemberBase(e.target.value)}
+                    placeholder={`Base URL (boş = ${DEFAULT_BASE_URL})`}
+                    className="field-input !px-2.5 !py-1.5 font-mono text-xs"
+                    aria-label="Grup üyesi base URL"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="password"
+                      value={newMemberKey}
+                      onChange={(e) => setNewMemberKey(e.target.value)}
+                      placeholder="API anahtarı"
+                      className="field-input min-w-0 flex-1 !px-2.5 !py-1.5 font-mono text-xs"
+                      aria-label="Grup üyesi API anahtarı"
+                    />
+                    <button
+                      type="button"
+                      onClick={addMember}
+                      disabled={!newMemberModel.trim()}
+                      className="btn-signal !px-3 !py-1.5 text-xs disabled:opacity-40"
+                    >
+                      Ekle
+                    </button>
+                  </div>
+                </div>
+                <p className="mt-2 font-mono text-[10px] text-slate-600">
+                  Üyeler bu cihazda (localStorage) saklanır; anahtarlar yalnızca buradan gönderilir.
+                </p>
+              </div>
             )}
 
             <form onSubmit={handleSubmit}>

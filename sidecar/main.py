@@ -86,6 +86,115 @@ def _capture_screen(quality: int = 80) -> dict:
                 pass
 
 
+def _run(cmd: list[str], timeout: int = 10) -> tuple[bool, str, str]:
+    """Komut çalıştır, (ok, stdout, stderr) döner; exception fırlatma."""
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout, text=True)
+        return proc.returncode == 0, proc.stdout.strip(), proc.stderr.strip()
+    except FileNotFoundError:
+        return False, "", f"komut bulunamadı: {cmd[0]}"
+    except subprocess.TimeoutExpired:
+        return False, "", f"komut zaman aşımına uğradı: {cmd[0]}"
+    except Exception as exc:  # noqa: BLE001
+        return False, "", str(exc)
+
+
+def _input_tool() -> str | None:
+    """Girdi simülasyon aracını bul: ydotool (Wayland), yoksa None."""
+    if shutil.which("ydotool"):
+        return "ydotool"
+    if shutil.which("wtype"):
+        return "wtype"
+    return None
+
+
+class _ActionResult:
+    def __init__(self, ok: bool, detail: str, error: str | None = None):
+        self.ok = ok
+        self.detail = detail
+        self.error = error
+
+
+def _input_move(x: int, y: int) -> _ActionResult:
+    tool = _input_tool()
+    if not tool:
+        return _ActionResult(
+            False,
+            "girdi aracı yok",
+            "ydotool veya wtype kurulu değil. Kurulum: sudo dnf install ydotool (ydotoold çalışmalı)",
+        )
+    if tool == "ydotool":
+        ok, out, err = _run(["ydotool", "mousemove", "-a", f"{x}", f"{y}"], 5)
+        if ok:
+            return _ActionResult(True, f"fare hareket ettirildi ({x},{y})")
+        return _ActionResult(False, "fare hareketi başarısız", err)
+    # wtype sadece klavye, fare için yok
+    return _ActionResult(False, "wtype fareyi desteklemez", "ydotool gerekli")
+
+
+def _input_click(x: int, y: int, button: str) -> _ActionResult:
+    tool = _input_tool()
+    if not tool:
+        return _ActionResult(
+            False,
+            "girdi aracı yok",
+            "ydotool kurulu değil. Kurulum: sudo dnf install ydotool (ydotoold çalışmalı)",
+        )
+    if tool == "ydotool":
+        # ydotool click: önce hareket ettir, sonra tıkla
+        _run(["ydotool", "mousemove", "-a", f"{x}", f"{y}"], 5)
+        btn_map = {"left": "left", "right": "right", "middle": "middle"}
+        btn = btn_map.get(button, "left")
+        ok, out, err = _run(["ydotool", "click", f"{btn}"], 5)
+        if ok:
+            return _ActionResult(True, f"fare tıklandı ({x},{y},{btn})")
+        return _ActionResult(False, "fare tıkla başarısız", err)
+    return _ActionResult(False, "wtype tıklamayı desteklemez", "ydotool gerekli")
+
+
+def _input_type(text: str) -> _ActionResult:
+    tool = _input_tool()
+    if not tool:
+        return _ActionResult(
+            False,
+            "girdi aracı yok",
+            "ydotool veya wtype kurulu değil. Kurulum: sudo dnf install ydotool (ydotoold çalışmalı)",
+        )
+    if tool == "ydotool":
+        ok, out, err = _run(["ydotool", "type", text], 10)
+        if ok:
+            return _ActionResult(True, f"yazı yazıldı: {text[:50]}{'...' if len(text) > 50 else ''}")
+        return _ActionResult(False, "yazı yazma başarısız", err)
+    if tool == "wtype":
+        ok, out, err = _run(["wtype", text], 10)
+        if ok:
+            return _ActionResult(True, f"yazı yazıldı (wtype): {text[:50]}{'...' if len(text) > 50 else ''}")
+        return _ActionResult(False, "wtype yazı yazma başarısız", err)
+    return _ActionResult(False, "bilinmeyen arac", "")
+
+
+def _input_press(key: str) -> _ActionResult:
+    tool = _input_tool()
+    if not tool:
+        return _ActionResult(
+            False,
+            "girdi aracı yok",
+            "ydotool veya wtype kurulu değil. Kurulum: sudo dnf install ydotool (ydotoold çalışmalı)",
+        )
+    # ydotool key: tek tuş (ör. "enter", "escape", "a")
+    if tool == "ydotool":
+        ok, out, err = _run(["ydotool", "key", key], 5)
+        if ok:
+            return _ActionResult(True, f"tuş basıldı: {key}")
+        return _ActionResult(False, "tuş basma başarısız", err)
+    if tool == "wtype":
+        ok, out, err = _run(["wtype", key], 5)
+        if ok:
+            return _ActionResult(True, f"tuş basıldı (wtype): {key}")
+        return _ActionResult(False, "wtype tuş basma başarısız", err)
+    return _ActionResult(False, "bilinmeyen arac", "")
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "stt_available": _stt.is_available(), "browser_available": _browser.is_available()}
@@ -184,6 +293,46 @@ async def websocket_endpoint(websocket: WebSocket):
                             {"ok": h.ok, "action": h.action, "detail": h.detail, "error": h.error}
                             for h in _executor.history()
                         ],
+                    }
+                # --- Input: fare ve klavye (Wayland/X11) ---
+                elif action == "executor.mouse_move":
+                    x = int(params.get("x", 0))
+                    y = int(params.get("y", 0))
+                    res = _input_move(x, y)
+                    result = {
+                        "action": "executor.mouse_move",
+                        "success": res.ok,
+                        "detail": res.detail,
+                        "error": res.error,
+                    }
+                elif action == "executor.mouse_click":
+                    x = int(params.get("x", 0))
+                    y = int(params.get("y", 0))
+                    button = str(params.get("button", "left"))
+                    res = _input_click(x, y, button)
+                    result = {
+                        "action": "executor.mouse_click",
+                        "success": res.ok,
+                        "detail": res.detail,
+                        "error": res.error,
+                    }
+                elif action == "executor.keyboard_type":
+                    text = str(params.get("text", ""))
+                    res = _input_type(text)
+                    result = {
+                        "action": "executor.keyboard_type",
+                        "success": res.ok,
+                        "detail": res.detail,
+                        "error": res.error,
+                    }
+                elif action == "executor.keyboard_press":
+                    key = str(params.get("key", ""))
+                    res = _input_press(key)
+                    result = {
+                        "action": "executor.keyboard_press",
+                        "success": res.ok,
+                        "detail": res.detail,
+                        "error": res.error,
                     }
 
                 # --- Terminal ---

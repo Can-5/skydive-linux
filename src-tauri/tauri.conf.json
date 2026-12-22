@@ -1,6 +1,6 @@
 {
   "productName": "SkyDive Linux",
-  "version": "0.2.0",
+  "version": "0.5.2",
   "identifier": "com.skydive.linux",
   "build": {
     "beforeBuildCommand": "npm run build",
@@ -24,7 +24,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "rpm"],
+    "targets": ["deb", "rpm", "appimage", "msi", "nsis", "dmg", "app"],
+    "resources": ["../sidecar/*.py", "../sidecar/requirements.txt"],
+    "icon": ["icons/icon.png", "icons/icon-128.png", "icons/icon-256.png", "icons/icon-512.png", "icons/icon.ico"],
     "linux": {
       "deb": {
         "depends": ["libwebkit2gtk-4.1-0"]
@@ -33,6 +35,15 @@
         "depends": ["webkit2gtk4.1"]
       },
       "appimage": {}
+    },
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15"
     }
   }
 }

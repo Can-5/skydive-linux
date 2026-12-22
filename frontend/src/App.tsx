@@ -3,7 +3,10 @@ import ChatPanel from "./components/ChatPanel";
 import LiveActivityPanel from "./components/LiveActivityPanel";
 import SettingsPanel from "./components/SettingsPanel";
 import FilesPanel from "./components/FilesPanel";
+import PCControlPanel from "./components/PCControlPanel";
+import PluginPanel from "./components/PluginPanel";
 import {
+  ActivityIcon,
   AlertIcon,
   CameraIcon,
   CheckIcon,
@@ -11,6 +14,7 @@ import {
   FolderIcon,
   GearIcon,
   HelpIcon,
+  PlugIcon,
   SpinnerIcon,
   TerminalIcon,
   XIcon,
@@ -22,8 +26,10 @@ import {
   onSidecarEvent,
   type PermissionLevel,
 } from "./lib/api";
+import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { PhysicalPosition } from "@tauri-apps/api/dpi";
 
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.5.2";
 
 const LEVEL_META: Record<
   PermissionLevel,
@@ -59,6 +65,9 @@ function App() {
   const [filesOpen, setFilesOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [pcControlOpen, setPcControlOpen] = useState(false);
+  const [islandVisible, setIslandVisible] = useState(false);
+  const [pluginOpen, setPluginOpen] = useState(false);
   const [toasts, setToasts] = useState<
     Array<{ id: string; message: string; kind: "info" | "error" }>
   >([]);
@@ -165,6 +174,37 @@ function App() {
     }
   };
 
+  const toggleIsland = async () => {
+    const win = await WebviewWindow.getByLabel("dynamic-island");
+    if (!win) return;
+    if (islandVisible) {
+      await win.hide();
+      setIslandVisible(false);
+      return;
+    }
+    try {
+      await positionIsland();
+      await win.show();
+      setIslandVisible(true);
+    } catch (err) {
+      console.error("Dynamic Island gösterilemedi:", err);
+    }
+  };
+
+  const positionIsland = async () => {
+    const win = await WebviewWindow.getByLabel("dynamic-island");
+    if (!win) return;
+    try {
+      const sw = window.screen.width;
+      const sh = window.screen.height;
+      const x = Math.round((sw - 460) / 2);
+      const y = Math.round(sh * 0.02);
+      await win.setPosition(new PhysicalPosition(x, y));
+    } catch {
+      /* konumlandırma isteğe bağlıdır */
+    }
+  };
+
   const handleCaptureRef = useRef(handleCapture);
   handleCaptureRef.current = handleCapture;
 
@@ -180,6 +220,8 @@ function App() {
         setHelpOpen(false);
         setGuideOpen(false);
         setFilesOpen(false);
+        setPcControlOpen(false);
+        setPluginOpen(false);
         return;
       }
       const mod = e.ctrlKey || e.metaKey;
@@ -323,6 +365,38 @@ function App() {
             <span className="hidden sm:inline">
               {capturing ? "Yakalanıyor…" : "Ekranı Yakala"}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPcControlOpen(true)}
+            aria-label="PC Kontrol"
+            title="PC Kontrol (kapak/yeniden başlat/uyku/kilit, işlem, uygulama, dosya, fare/klavye)"
+            className="icon-btn"
+          >
+            <ActivityIcon className="h-[18px] w-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPluginOpen(true)}
+            aria-label="Eklenti Yönetimi"
+            title="Eklenti Yönetimi (Rust .so + JS eklentilerini kur/yönet)"
+            className="icon-btn"
+          >
+            <PlugIcon className="h-[18px] w-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleIsland}
+            aria-label="Dynamic Island"
+            title={islandVisible ? "Dynamic Island'ı gizle" : "Dynamic Island'ı göster"}
+            className="icon-btn"
+          >
+            <div className="h-5 w-5 rounded-full border border-white/[0.2] bg-white/[0.12] flex items-center justify-center">
+              <span className="text-[10px] font-bold text-slate-200">DI</span>
+            </div>
           </button>
         </div>
       </header>
@@ -599,6 +673,16 @@ function App() {
           onInsert={insertIntoComposer}
           onClose={() => setFilesOpen(false)}
         />
+      )}
+
+      {/* PC Kontrol */}
+      {pcControlOpen && (
+        <PCControlPanel onClose={() => setPcControlOpen(false)} />
+      )}
+
+      {/* Plugin Paneli */}
+      {pluginOpen && (
+        <PluginPanel onClose={() => setPluginOpen(false)} />
       )}
 
       {/* Settings modal */}
