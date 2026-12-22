@@ -191,8 +191,9 @@ jobs:
         run: |
           mkdir -p src-tauri/icons/icon.iconset
           for size in 16 32 64 128 256 512; do
-            magick src-tauri/icons/icon.svg -resize ${size}x${size} src-tauri/icons/icon.iconset/icon_${size}x${size}.png
-            magick src-tauri/icons/icon.svg -resize $((size*2))x$((size*2)) src-tauri/icons/icon.iconset/icon_${size}x${size}@2x.png
+            magick src-tauri/icons/icon.svg -resize "${size}x${size}" src-tauri/icons/icon.iconset/icon_"${size}"x"${size}".png
+            double=$((size * 2))
+            magick src-tauri/icons/icon.svg -resize "${double}x${double}" src-tauri/icons/icon.iconset/icon_"${size}"x"${size}"@2x.png
           done
           iconutil -c icns src-tauri/icons/icon.iconset -o src-tauri/icons/icon.icns
           ls -la src-tauri/icons/icon.icns
