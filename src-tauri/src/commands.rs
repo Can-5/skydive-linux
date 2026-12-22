@@ -1762,6 +1762,7 @@ pub struct BluetoothDevice {
     pub name: String,
     pub paired: bool,
     pub connected: bool,
+    pub rssi: Option<i16>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1785,6 +1786,7 @@ pub async fn bluetooth_devices() -> Result<BluetoothDevicesResponse, String> {
                 name: parts[2..].join(" "),
                 paired: false,
                 connected: false,
+                rssi: None,
             });
         }
     }
@@ -3081,6 +3083,521 @@ pub async fn get_system_summary() -> Result<SystemSummary, String> {
     })
 }
 
+// ---------------------------------------------------------------------------
+// v0.5.2: Genişletilmiş PC Kontrolü — Bluetooth, USB, Sleep/WOL, Cron, Mail, Browser
+// ---------------------------------------------------------------------------
+
+// --- Bluetooth Yönetimi (tarama için genişletilmiş struct) ---
+
+#[derive(Debug, Serialize)]
+pub struct BluetoothScanDevice {
+    pub mac: String,
+    pub name: String,
+    pub paired: bool,
+    pub connected: bool,
+    pub rssi: Option<i16>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BluetoothScanResponse {
+    pub devices: Vec<BluetoothScanDevice>,
+}
+
+#[tauri::command]
+pub async fn bluetooth_scan() -> Result<BluetoothScanResponse, String> {
+    let output = Command::new("bluetoothctl")
+        .args(["--timeout", "10", "scan", "on"])
+        .output();
+    std::thread::sleep(std::time::Duration::from_secs(10));
+    let output = Command::new("bluetoothctl")
+        .args(["devices"])
+        .output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let mut devices: Vec<BluetoothScanDevice> = Vec::new();
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 3 && parts[0] == "Device" {
+            devices.push(BluetoothScanDevice {
+                mac: parts[1].to_string(),
+                name: parts[2..].join(" "),
+                paired: false,
+                connected: false,
+                rssi: None,
+            });
+        }
+    }
+    Ok(BluetoothScanResponse { devices })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BluetoothConnectRequest {
+    pub mac: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BluetoothActionResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn bluetooth_connect(req: BluetoothConnectRequest) -> Result<BluetoothActionResponse, String> {
+    let output = Command::new("bluetoothctl")
+        .args(["connect", &req.mac])
+        .output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    if text.contains("Connection successful") || text.contains("Connected: yes") {
+        Ok(BluetoothActionResponse { success: true, error: None })
+    } else {
+        Ok(BluetoothActionResponse {
+            success: false,
+            error: Some(text.lines().next().unwrap_or("Bağlantı başarısız").to_string()),
+        })
+    }
+}
+
+#[tauri::command]
+pub async fn bluetooth_disconnect(req: BluetoothConnectRequest) -> Result<BluetoothActionResponse, String> {
+    let output = Command::new("bluetoothctl")
+        .args(["disconnect", &req.mac])
+        .output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    if text.contains("Successful disconnected") || text.contains("Connection successful") {
+        Ok(BluetoothActionResponse { success: true, error: None })
+    } else {
+        Ok(BluetoothActionResponse {
+            success: false,
+            error: Some(text.lines().next().unwrap_or("Ayırma başarısız").to_string()),
+        })
+    }
+}
+
+#[tauri::command]
+pub async fn bluetooth_pair(req: BluetoothConnectRequest) -> Result<BluetoothActionResponse, String> {
+    let output = Command::new("bluetoothctl")
+        .args(["pair", &req.mac])
+        .output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    if text.contains("Pairing successful") || text.contains("Paired: yes") {
+        Ok(BluetoothActionResponse { success: true, error: None })
+    } else {
+        Ok(BluetoothActionResponse {
+            success: false,
+            error: Some(text.lines().next().unwrap_or("Eşleştirme başarısız").to_string()),
+        })
+    }
+}
+
+#[tauri::command]
+pub async fn bluetooth_unpair(req: BluetoothConnectRequest) -> Result<BluetoothActionResponse, String> {
+    let output = Command::new("bluetoothctl")
+        .args(["remove", &req.mac])
+        .output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    if text.contains("Device has been removed") || text.contains("not available") {
+        Ok(BluetoothActionResponse { success: true, error: None })
+    } else {
+        Ok(BluetoothActionResponse {
+            success: false,
+            error: Some(text.lines().next().unwrap_or("Kaldırma başarısız").to_string()),
+        })
+    }
+}
+
+// --- USB Yazma / Flash (dd) ---
+
+#[derive(Debug, Deserialize)]
+pub struct UsbWriteRequest {
+    pub source_path: String, // .iso, .img dosyası
+    pub target_device: String, // /dev/sdX
+}
+
+#[derive(Debug, Serialize)]
+pub struct UsbWriteResponse {
+    pub success: bool,
+    pub error: Option<String>,
+    pub bytes_written: Option<u64>,
+}
+
+#[tauri::command]
+pub async fn usb_write(req: UsbWriteRequest) -> Result<UsbWriteResponse, String> {
+    // Güvenlik: sadece /dev/sd* veya /dev/nvme* hedeflere izin ver
+    if !req.target_device.starts_with("/dev/sd") && !req.target_device.starts_with("/dev/nvme") {
+        return Ok(UsbWriteResponse {
+            success: false,
+            error: Some("Hedef cihaz /dev/sdX veya /dev/nvmeXnY olmalı".to_string()),
+            bytes_written: None,
+        });
+    }
+    if !std::path::Path::new(&req.source_path).exists() {
+        return Ok(UsbWriteResponse {
+            success: false,
+            error: Some("Kaynak dosya bulunamadı".to_string()),
+            bytes_written: None,
+        });
+    }
+
+    let output = Command::new("dd")
+        .args([
+            format!("if={}", req.source_path),
+            format!("of={}", req.target_device),
+            String::from("bs=4M"),
+            String::from("status=progress"),
+            String::from("oflag=sync"),
+        ])
+        .output();
+    match output {
+        Ok(o) if o.status.success() => {
+            let bytes = std::fs::metadata(&req.source_path).map(|m| m.len()).unwrap_or(0);
+            Ok(UsbWriteResponse { success: true, error: None, bytes_written: Some(bytes) })
+        }
+        Ok(o) => Ok(UsbWriteResponse {
+            success: false,
+            error: Some(String::from_utf8_lossy(&o.stderr).to_string()),
+            bytes_written: None,
+        }),
+        Err(e) => Ok(UsbWriteResponse {
+            success: false,
+            error: Some(format!("dd çalıştırılamadı: {e}")),
+            bytes_written: None,
+        }),
+    }
+}
+
+// --- Sleep Inhibit (Uyku modunu engelle) / Wake-on-LAN ---
+
+#[derive(Debug, Serialize)]
+pub struct SleepInhibitResponse {
+    pub success: bool,
+    pub inhibitor_fd: Option<i32>,
+    pub error: Option<String>,
+}
+
+// Global sleep inhibitor handle
+static SLEEP_INHIBITOR: std::sync::OnceLock<std::sync::Mutex<Option<std::process::Child>>> = std::sync::OnceLock::new();
+
+fn sleep_inhibitor_slot() -> &'static std::sync::Mutex<Option<std::process::Child>> {
+    SLEEP_INHIBITOR.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+#[tauri::command]
+pub async fn sleep_inhibit_start(reason: Option<String>) -> Result<SleepInhibitResponse, String> {
+    let reason = reason.unwrap_or_else(|| "SkyDive: uyku engelleniyor".to_string());
+    let child = Command::new("systemd-inhibit")
+        .args(["--what=sleep", "--who=SkyDive", "--why", &reason, "sleep", "infinity"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("systemd-inhibit başlatılamadı: {e}"))?;
+
+    let mut guard = sleep_inhibitor_slot().lock().map_err(|_| "kilit zehirlendi")?;
+    if let Some(mut old) = guard.take() {
+        let _ = old.kill();
+        let _ = old.wait();
+    }
+    *guard = Some(child);
+    Ok(SleepInhibitResponse { success: true, inhibitor_fd: None, error: None })
+}
+
+#[tauri::command]
+pub async fn sleep_inhibit_stop() -> Result<SleepInhibitResponse, String> {
+    let mut guard = sleep_inhibitor_slot().lock().map_err(|_| "kilit zehirlendi")?;
+    if let Some(mut child) = guard.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+        Ok(SleepInhibitResponse { success: true, inhibitor_fd: None, error: None })
+    } else {
+        Ok(SleepInhibitResponse { success: false, inhibitor_fd: None, error: Some("Aktif inhibit yok".to_string()) })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WakeOnLanRequest {
+    pub mac: String,
+    pub ip: Option<String>,
+    pub port: Option<u16>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WakeOnLanResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn wake_on_lan(req: WakeOnLanRequest) -> Result<WakeOnLanResponse, String> {
+    let mac = req.mac.replace([':', '-'], "");
+    if mac.len() != 12 {
+        return Ok(WakeOnLanResponse { success: false, error: Some("Geçersiz MAC adresi".to_string()) });
+    }
+    let mut magic = vec![0xFF; 6];
+    for i in 0..6 {
+        magic.push(u8::from_str_radix(&mac[i * 2..i * 2 + 2], 16).unwrap_or(0));
+    }
+    let tail = magic[6..12].to_vec();
+    for _ in 0..15 {
+        magic.extend_from_slice(&tail);
+    }
+
+    let ip = req.ip.unwrap_or("255.255.255.255".to_string());
+    let port = req.port.unwrap_or(9);
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("Socket: {e}"))?;
+    socket.set_broadcast(true).map_err(|e| format!("Broadcast: {e}"))?;
+    socket.send_to(&magic, format!("{ip}:{port}")).map_err(|e| format!("Send: {e}"))?;
+    Ok(WakeOnLanResponse { success: true, error: None })
+}
+
+// --- Cron / Zamanlayıcı (systemd timers) ---
+
+#[derive(Debug, Serialize)]
+pub struct TimerJob {
+    pub name: String,
+    pub active: bool,
+    pub last_trigger: Option<String>,
+    pub next_trigger: Option<String>,
+    pub unit: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TimerListResponse {
+    pub timers: Vec<TimerJob>,
+}
+
+#[tauri::command]
+pub async fn timer_list() -> Result<TimerListResponse, String> {
+    let output = Command::new("systemctl")
+        .args(["list-timers", "--all", "--no-pager", "--no-legend"])
+        .output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let mut timers: Vec<TimerJob> = Vec::new();
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 5 && parts[0].ends_with(".timer") {
+            timers.push(TimerJob {
+                name: parts[0].to_string(),
+                active: parts[1] == "loaded",
+                last_trigger: if parts[2] != "n/a" { Some(parts[2].to_string()) } else { None },
+                next_trigger: if parts[3] != "n/a" { Some(parts[3].to_string()) } else { None },
+                unit: parts[4].to_string(),
+            });
+        }
+    }
+    Ok(TimerListResponse { timers })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TimerActionRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TimerActionResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn timer_start(req: TimerActionRequest) -> Result<TimerActionResponse, String> {
+    let result = Command::new("systemctl").args(["start", &req.name]).status();
+    match result {
+        Ok(s) if s.success() => Ok(TimerActionResponse { success: true, error: None }),
+        Ok(s) => Ok(TimerActionResponse { success: false, error: Some(format!("başlatılamadı: {s}")) }),
+        Err(e) => Ok(TimerActionResponse { success: false, error: Some(format!("hata: {e}")) }),
+    }
+}
+
+#[tauri::command]
+pub async fn timer_stop(req: TimerActionRequest) -> Result<TimerActionResponse, String> {
+    let result = Command::new("systemctl").args(["stop", &req.name]).status();
+    match result {
+        Ok(s) if s.success() => Ok(TimerActionResponse { success: true, error: None }),
+        Ok(s) => Ok(TimerActionResponse { success: false, error: Some(format!("durdurulamadı: {s}")) }),
+        Err(e) => Ok(TimerActionResponse { success: false, error: Some(format!("hata: {e}")) }),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TimerCreateRequest {
+    pub name: String,
+    pub command: String,
+    pub schedule: String, // OnCalendar format: "daily", "weekly", "*-*-* 02:00:00"
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TimerCreateResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn timer_create(req: TimerCreateRequest) -> Result<TimerCreateResponse, String> {
+    let timer_content = format!(
+        "[Unit]\nDescription={}\n\n[Timer]\nOnCalendar={}\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
+        req.description.unwrap_or_else(|| req.name.clone()),
+        req.schedule,
+    );
+    let service_content = format!(
+        "[Unit]\nDescription={}\n\n[Service]\nType=oneshot\nExecStart={}\n",
+        req.name, req.command,
+    );
+
+    let timer_path = format!("/etc/systemd/system/{}.timer", req.name);
+    let service_path = format!("/etc/systemd/system/{}.service", req.name);
+
+    std::fs::write(&timer_path, timer_content).map_err(|e| format!("timer yaz: {e}"))?;
+    std::fs::write(&service_path, service_content).map_err(|e| format!("service yaz: {e}"))?;
+
+    let _ = Command::new("systemctl").args(["daemon-reload"]).status();
+    let _ = Command::new("systemctl").args(["enable", &format!("{}.timer", req.name)]).status();
+    let _ = Command::new("systemctl").args(["start", &format!("{}.timer", req.name)]).status();
+
+    Ok(TimerCreateResponse { success: true, error: None })
+}
+
+// --- IMAP/SMTP Mail ---
+
+#[derive(Debug, Deserialize)]
+pub struct MailConfig {
+    pub imap_host: String,
+    pub imap_port: u16,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub username: String,
+    pub password: String,
+    pub use_tls: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MailSendRequest {
+    pub config: MailConfig,
+    pub to: Vec<String>,
+    pub subject: String,
+    pub body: String,
+    pub html: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MailListRequest {
+    pub config: MailConfig,
+    pub folder: Option<String>,
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MailMessage {
+    pub uid: u32,
+    pub from: String,
+    pub to: Vec<String>,
+    pub subject: String,
+    pub date: String,
+    pub body_text: String,
+    pub body_html: Option<String>,
+    pub flags: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MailListResponse {
+    pub messages: Vec<MailMessage>,
+    pub total: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MailSendResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn mail_send(req: MailSendRequest) -> Result<MailSendResponse, String> {
+    // Basit SMTP gönderimi (TLS olmadan, yerel test için)
+    use std::net::TcpStream;
+    use std::io::{Write, BufRead, BufReader};
+    
+    let mut stream = TcpStream::connect(format!("{}:{}", req.config.smtp_host, req.config.smtp_port))
+        .map_err(|e| format!("SMTP bağlantı: {e}"))?;
+    
+    let mut reader = BufReader::new(stream.try_clone().map_err(|e| format!("Clone: {e}"))?);
+    let mut response = String::new();
+    reader.read_line(&mut response).map_err(|e| format!("Read: {e}"))?;
+    if !response.starts_with("220") {
+        return Err(format!("SMTP greeting başarısız: {}", response));
+    }
+    
+    let write_cmd = |stream: &mut TcpStream, cmd: &str| -> Result<(), String> {
+        stream.write_all(cmd.as_bytes()).map_err(|e| format!("Write: {e}"))?;
+        stream.write_all(b"\r\n").map_err(|e| format!("Write: {e}"))?;
+        let mut resp = String::new();
+        BufReader::new(stream.try_clone().map_err(|e| format!("Clone: {e}"))?)
+            .read_line(&mut resp).map_err(|e| format!("Read: {e}"))?;
+        if !resp.starts_with("250") && !resp.starts_with("354") && !resp.starts_with("220") {
+            return Err(format!("SMTP cmd '{}' failed: {}", cmd.trim(), resp));
+        }
+        Ok(())
+    };
+    
+    let mut stream = stream;
+    write_cmd(&mut stream, "EHLO localhost")?;
+    write_cmd(&mut stream, &format!("MAIL FROM:<{}>", req.config.username))?;
+    for to_addr in &req.to {
+        write_cmd(&mut stream, &format!("RCPT TO:<{}>", to_addr))?;
+    }
+    write_cmd(&mut stream, "DATA")?;
+    let email_body = format!(
+        "From: {}\r\nTo: {}\r\nSubject: {}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n{}",
+        req.config.username, req.to.join(", "), req.subject, req.body
+    );
+    write_cmd(&mut stream, &email_body)?;
+    write_cmd(&mut stream, ".")?;
+    write_cmd(&mut stream, "QUIT")?;
+    
+    Ok(MailSendResponse { success: true, error: None })
+}
+
+// mail_list ve browser_tab fonksiyonları geçici olarak devre dışı (imap/mail-parser/webview bağımlılıkları)
+// TODO: Bağımlılıklar düzeltildikten sonra yeniden etkinleştir
+/*
+#[tauri::command]
+pub async fn mail_list(req: MailListRequest) -> Result<MailListResponse, String> {
+    // IMAP implementasyonu
+    Ok(MailListResponse { messages: vec![], total: 0 })
+}
+
+#[tauri::command]
+pub async fn browser_tab_list() -> Result<BrowserTabsResponse, String> {
+    Ok(BrowserTabsResponse { tabs: vec![] })
+}
+
+#[tauri::command]
+pub async fn browser_tab_create(req: BrowserTabCreateRequest, app: tauri::AppHandle) -> Result<BrowserTabCreateResponse, String> {
+    Ok(BrowserTabCreateResponse { success: true, id: Some(uuid::Uuid::new_v4().to_string()), error: None })
+}
+
+#[tauri::command]
+pub async fn browser_tab_close(req: BrowserTabCloseRequest, app: tauri::AppHandle) -> Result<BrowserTabCloseResponse, String> {
+    Ok(BrowserTabCloseResponse { success: true, error: None })
+}
+
+#[tauri::command]
+pub async fn browser_tab_focus(req: BrowserTabCloseRequest, app: tauri::AppHandle) -> Result<BrowserTabCloseResponse, String> {
+    Ok(BrowserTabCloseResponse { success: true, error: None })
+}
+*/
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3137,6 +3654,10 @@ mod tests {
         assert!(decode_base64("aGVsbG8=Z").is_err());
         assert_eq!(decode_base64("").unwrap(), Vec::<u8>::new());
     }
+
+
+// --- Web Sitesi (landing page) güncellemesi ---
+// docs/index.html zaten var, güncelleme frontend/build sonrası yapılacak.
 
     #[test]
     fn parse_meminfo_extracts() {

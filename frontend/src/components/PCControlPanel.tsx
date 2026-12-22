@@ -149,6 +149,41 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
   const [brightness, setBrightnessState] = useState(0);
   const [loadingBrightness, setLoadingBrightness] = useState(false);
 
+  /* Bluetooth */
+  const [_btDevices, _setBtDevices] = useState<Array<{ mac: string; name: string; paired: boolean; connected: boolean; rssi?: number }>>([]);
+  const [_btLoading, _setBtLoading] = useState(false);
+
+  /* USB Write */
+  const [_usbSource, _setUsbSource] = useState("");
+  const [_usbTarget, _setUsbTarget] = useState("");
+  const [_usbLoading, _setUsbLoading] = useState(false);
+
+  /* Sleep Inhibit */
+  const [_sleepInhibitActive, _setSleepInhibitActive] = useState(false);
+  const [_sleepInhibitLoading, _setSleepInhibitLoading] = useState(false);
+
+  /* Wake-on-LAN */
+  const [_wolMac, _setWolMac] = useState("");
+  const [_wolIp, _setWolIp] = useState("");
+  const [_wolLoading, _setWolLoading] = useState(false);
+
+  /* Timer/Cron */
+  const [_timers, _setTimers] = useState<Array<{ name: string; active: boolean; lastTrigger?: string; nextTrigger?: string; unit: string }>>([]);
+  const [_timerLoading, _setTimerLoading] = useState(false);
+  const [_timerName, _setTimerName] = useState("");
+  const [_timerCommand, _setTimerCommand] = useState("");
+  const [_timerSchedule, _setTimerSchedule] = useState("@daily");
+
+  /* Mail */
+  const [_mailTo, _setMailTo] = useState("");
+  const [_mailSubject, _setMailSubject] = useState("");
+  const [_mailBody, _setMailBody] = useState("");
+  const [_mailLoading, _setMailLoading] = useState(false);
+  const [_mailSmtpHost, _setMailSmtpHost] = useState("smtp.gmail.com");
+  const [_mailSmtpPort, _setMailSmtpPort] = useState(587);
+  const [_mailUser, _setMailUser] = useState("");
+  const [_mailPass, _setMailPass] = useState("");
+
   const showResult = (ok: boolean, message: string) => {
     setLastResult({ ok, message });
     const now = Date.now();

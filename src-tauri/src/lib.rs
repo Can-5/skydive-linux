@@ -294,6 +294,26 @@ pub fn run() {
             plugin_install,
             plugin_uninstall,
             plugin_reload,
+            // v0.5.2: Genişletilmiş PC Kontrolü
+            bluetooth_scan,
+            bluetooth_connect,
+            bluetooth_disconnect,
+            bluetooth_pair,
+            bluetooth_unpair,
+            usb_write,
+            sleep_inhibit_start,
+            sleep_inhibit_stop,
+            wake_on_lan,
+            timer_list,
+            timer_start,
+            timer_stop,
+            timer_create,
+            mail_send,
+            // mail_list, // TODO: imap bağımlılığı
+            // browser_tab_list, // TODO: webview bağımlılığı
+            // browser_tab_create,
+            // browser_tab_close,
+            // browser_tab_focus,
         ])
         .setup(|app| {
             let window = app.get_webview_window("main").unwrap();

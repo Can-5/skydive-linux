@@ -1228,3 +1228,178 @@ export async function pluginUninstall(pluginId: string): Promise<PluginActionRes
 export async function pluginReload(pluginId: string): Promise<PluginActionResponse> {
   return invoke<PluginActionResponse>("plugin_reload", { pluginId });
 }
+
+// ---------------------------------------------------------------------------
+// v0.5.2: Genişletilmiş PC Kontrolü — Bluetooth, USB, Sleep/WOL, Cron, Mail
+// ---------------------------------------------------------------------------
+
+// Bluetooth
+export interface BluetoothScanDevice {
+  mac: string;
+  name: string;
+  paired: boolean;
+  connected: boolean;
+  rssi?: number;
+}
+
+export interface BluetoothScanResponse {
+  devices: BluetoothScanDevice[];
+}
+
+export async function bluetoothScan(): Promise<BluetoothScanResponse> {
+  return invoke<BluetoothScanResponse>("bluetooth_scan");
+}
+
+export interface BluetoothConnectRequest {
+  mac: string;
+}
+
+export interface BluetoothActionResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function bluetoothConnect(mac: string): Promise<BluetoothActionResponse> {
+  return invoke<BluetoothActionResponse>("bluetooth_connect", { req: { mac } });
+}
+
+export async function bluetoothDisconnect(mac: string): Promise<BluetoothActionResponse> {
+  return invoke<BluetoothActionResponse>("bluetooth_disconnect", { req: { mac } });
+}
+
+export async function bluetoothPair(mac: string): Promise<BluetoothActionResponse> {
+  return invoke<BluetoothActionResponse>("bluetooth_pair", { req: { mac } });
+}
+
+export async function bluetoothUnpair(mac: string): Promise<BluetoothActionResponse> {
+  return invoke<BluetoothActionResponse>("bluetooth_unpair", { req: { mac } });
+}
+
+// USB Write / Flash
+export interface UsbWriteRequest {
+  sourcePath: string;
+  targetDevice: string;
+}
+
+export interface UsbWriteResponse {
+  success: boolean;
+  error?: string;
+  bytesWritten?: number;
+}
+
+export async function usbWrite(req: UsbWriteRequest): Promise<UsbWriteResponse> {
+  return invoke<UsbWriteResponse>("usb_write", { req });
+}
+
+// Sleep Inhibit / Wake-on-LAN
+export interface SleepInhibitResponse {
+  success: boolean;
+  inhibitorFd?: number;
+  error?: string;
+}
+
+export async function sleepInhibitStart(reason?: string): Promise<SleepInhibitResponse> {
+  return invoke<SleepInhibitResponse>("sleep_inhibit_start", { reason });
+}
+
+export async function sleepInhibitStop(): Promise<SleepInhibitResponse> {
+  return invoke<SleepInhibitResponse>("sleep_inhibit_stop");
+}
+
+export interface WakeOnLanRequest {
+  mac: string;
+  ip?: string;
+  port?: number;
+}
+
+export interface WakeOnLanResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function wakeOnLan(req: WakeOnLanRequest): Promise<WakeOnLanResponse> {
+  return invoke<WakeOnLanResponse>("wake_on_lan", { req });
+}
+
+// Timer / Cron (systemd timers)
+export interface TimerJob {
+  name: string;
+  active: boolean;
+  lastTrigger?: string;
+  nextTrigger?: string;
+  unit: string;
+}
+
+export interface TimerListResponse {
+  timers: TimerJob[];
+}
+
+export async function timerList(): Promise<TimerListResponse> {
+  return invoke<TimerListResponse>("timer_list");
+}
+
+export interface TimerActionRequest {
+  name: string;
+}
+
+export interface TimerActionResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function timerStart(name: string): Promise<TimerActionResponse> {
+  return invoke<TimerActionResponse>("timer_start", { req: { name } });
+}
+
+export async function timerStop(name: string): Promise<TimerActionResponse> {
+  return invoke<TimerActionResponse>("timer_stop", { req: { name } });
+}
+
+export interface TimerCreateRequest {
+  name: string;
+  command: string;
+  schedule: string;
+  description?: string;
+}
+
+export interface TimerCreateResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function timerCreate(req: TimerCreateRequest): Promise<TimerCreateResponse> {
+  return invoke<TimerCreateResponse>("timer_create", { req });
+}
+
+// Mail (SMTP)
+export interface MailConfig {
+  smtpHost: string;
+  smtpPort: number;
+  username: string;
+  password: string;
+  useTls: boolean;
+}
+
+export interface MailSendRequest {
+  config: MailConfig;
+  to: string[];
+  subject: string;
+  body: string;
+  html?: boolean;
+}
+
+export interface MailSendResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function mailSend(req: MailSendRequest): Promise<MailSendResponse> {
+  return invoke<MailSendResponse>("mail_send", { req });
+}
+
+// MailList ve BrowserTab fonksiyonları geçici olarak devre dışı
+// export async function mailList(req: MailListRequest): Promise<MailListResponse> { ... }
+// export async function browserTabList(): Promise<BrowserTabsResponse> { ... }
+// export async function browserTabCreate(req: BrowserTabCreateRequest): Promise<BrowserTabCreateResponse> { ... }
+// export async function browserTabClose(id: string): Promise<BrowserTabCloseResponse> { ... }
+// export async function browserTabFocus(id: string): Promise<BrowserTabCloseResponse> { ... }
