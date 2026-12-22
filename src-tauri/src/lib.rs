@@ -278,6 +278,14 @@ pub fn run() {
             bot_stop,
             bot_status,
             chat_with,
+            // v0.5.1: MCP + Dahili Tarayıcı + Sistem Özeti
+            mcp_list,
+            mcp_add,
+            mcp_remove,
+            mcp_connect,
+            browser_navigate,
+            browser_get_content,
+            get_system_summary,
         ])
         .setup(|app| {
             let window = app.get_webview_window("main").unwrap();

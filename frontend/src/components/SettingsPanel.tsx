@@ -7,7 +7,15 @@ import {
   getModelSettings,
   saveModelSettings,
   testModelConnection,
+  mcpList,
+  mcpAdd,
+  mcpRemove,
+  mcpConnect,
+  browserNavigate,
+  getSystemSummary,
   type TestConnectionResult,
+  type SystemSummary,
+  type McpServerConfig,
 } from "../lib/api";
 
 type PresetId =
@@ -118,6 +126,23 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
   const [botBusy, setBotBusy] = useState(false);
   const [botMsg, setBotMsg] = useState<string | null>(null);
 
+  // MCP
+  const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
+  const [mcpBusy, setMcpBusy] = useState(false);
+  const [mcpMsg, setMcpMsg] = useState<string | null>(null);
+  const [newMcpName, setNewMcpName] = useState("");
+  const [newMcpCommand, setNewMcpCommand] = useState("");
+  const [newMcpArgs, setNewMcpArgs] = useState("");
+  const [mcpOpen, setMcpOpen] = useState(false);
+
+  // Sistem Özeti
+  const [sysSummary, setSysSummary] = useState<SystemSummary | null>(null);
+  const [summaryBusy, setSummaryBusy] = useState(false);
+
+  // Dahili Tarayıcı
+  const [browserUrl, setBrowserUrl] = useState("https://duckduckgo.com");
+  const [browserBusy, setBrowserBusy] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
     botStatus()
@@ -166,6 +191,101 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
       setBotMsg(`Durdurulamadı: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBotBusy(false);
+    }
+  };
+
+  // MCP handlers
+  const loadMcp = async () => {
+    try {
+      const res = await mcpList();
+      setMcpServers(res.servers);
+    } catch (err) {
+      setMcpMsg(`Yüklenemedi: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleMcpAdd = async () => {
+    if (!newMcpName.trim() || !newMcpCommand.trim()) return;
+    setMcpBusy(true);
+    setMcpMsg(null);
+    try {
+      const args = newMcpArgs.trim() ? newMcpArgs.split(/\s+/).filter(Boolean) : [];
+      const res = await mcpAdd({
+        name: newMcpName.trim(),
+        command: newMcpCommand.trim(),
+        args,
+        env: undefined,
+        enabled: true,
+      });
+      if (res.success) {
+        setMcpMsg("MCP sunucusu eklendi.");
+        setNewMcpName("");
+        setNewMcpCommand("");
+        setNewMcpArgs("");
+        loadMcp();
+      } else {
+        setMcpMsg(`Eklenemedi: ${res.error ?? "bilinmeyen hata"}`);
+      }
+    } catch (err) {
+      setMcpMsg(`Hata: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setMcpBusy(false);
+    }
+  };
+
+  const handleMcpRemove = async (name: string) => {
+    setMcpBusy(true);
+    try {
+      const res = await mcpRemove(name);
+      if (res.success) {
+        setMcpMsg("Sunucu silindi.");
+        loadMcp();
+      } else {
+        setMcpMsg(`Silinemedi: ${res.error ?? "bilinmeyen hata"}`);
+      }
+    } catch (err) {
+      setMcpMsg(`Hata: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setMcpBusy(false);
+    }
+  };
+
+  const handleMcpConnect = async (name: string) => {
+    setMcpBusy(true);
+    try {
+      const res = await mcpConnect(name);
+      setMcpMsg(res.success ? "Bağlanıyor..." : `Bağlanamadı: ${res.error ?? "hata"}`);
+    } catch (err) {
+      setMcpMsg(`Hata: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setMcpBusy(false);
+    }
+  };
+
+  // Sistem Özeti
+  const loadSummary = async () => {
+    setSummaryBusy(true);
+    try {
+      const res = await getSystemSummary();
+      setSysSummary(res);
+    } catch (err) {
+      console.error("Özet yüklenemedi:", err);
+    } finally {
+      setSummaryBusy(false);
+    }
+  };
+
+  // Tarayıcı
+  const handleBrowserGo = async () => {
+    if (!browserUrl.trim()) return;
+    setBrowserBusy(true);
+    try {
+      const res = await browserNavigate({ url: browserUrl.trim() });
+      if (!res.success) alert(`Açılamadı: ${res.error}`);
+    } catch (err) {
+      alert(`Hata: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBrowserBusy(false);
     }
   };
 
@@ -604,6 +724,226 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
                 {botMsg}
               </p>
             )}
+          </section>
+
+          {/* MCP (Model Context Protocol) */}
+          <section className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
+            <div className="flex items-center justify-between mb-3">
+              <p className="eyebrow">MCP (Model Context Protocol)</p>
+              <button
+                type="button"
+                onClick={() => { setMcpOpen(!mcpOpen); loadMcp(); }}
+                className="btn-ghost text-xs"
+              >
+                {mcpOpen ? "Kapat" : "Yönet"}
+              </button>
+            </div>
+            <p className="mb-3 text-xs leading-relaxed text-slate-400">
+              MCP sunucuları, AI modeline dış araçlar (dosya sistemi, veritabanı, API vb.)
+              sağlar. SkyDive'ın sohbet modunda MCP üzerinden araçlara erişebilmesi için
+              buradan sunucuları ekleyip bağlayın.
+            </p>
+            <div className="mt-3 space-y-3">
+              <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                <p className="font-mono text-xs text-slate-300 mb-2">
+                  Sunucular ({mcpServers.length})
+                </p>
+                {mcpServers.length === 0 ? (
+                  <p className="text-xs text-slate-500">Henüz sunucu yok.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {mcpServers.map((s) => (
+                      <div
+                        key={s.name}
+                        className="flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.02] px-2.5 py-1.5"
+                      >
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-mono text-xs text-slate-200">{s.name}</span>
+                          <span className="font-mono text-[10px] text-slate-500">
+                            {s.command} {s.args.join(" ")}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              s.enabled ? "bg-emerald-400" : "bg-slate-600"
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleMcpConnect(s.name)}
+                            disabled={mcpBusy}
+                            className="btn-ghost !px-2 !py-1 text-[10px]"
+                          >
+                            Bağlan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleMcpRemove(s.name)}
+                            disabled={mcpBusy}
+                            className="btn-ghost !px-2 !py-1 text-[10px] text-red-400 hover:text-red-300"
+                          >
+                            Sil
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                <p className="font-mono text-xs text-slate-300 mb-2">Yeni Sunucu Ekle</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={newMcpName}
+                    onChange={(e) => setNewMcpName(e.target.value)}
+                    placeholder="İsim (ör. filesystem)"
+                    className="field-input font-mono text-xs"
+                    aria-label="MCP sunucu adı"
+                  />
+                  <input
+                    type="text"
+                    value={newMcpCommand}
+                    onChange={(e) => setNewMcpCommand(e.target.value)}
+                    placeholder="Komut (ör. npx)"
+                    className="field-input font-mono text-xs"
+                    aria-label="MCP komutu"
+                  />
+                </div>
+                <div className="mt-2 flex gap-2">
+                  <input
+                    type="text"
+                    value={newMcpArgs}
+                    onChange={(e) => setNewMcpArgs(e.target.value)}
+                    placeholder="Argümanlar (boşlukla ayrılmış, örn. -y @modelcontextprotocol/server-filesystem /home/ilkaycan)"
+                    className="field-input min-w-0 flex-1 font-mono text-xs"
+                    aria-label="MCP argümanları"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleMcpAdd}
+                    disabled={mcpBusy || !newMcpName.trim() || !newMcpCommand.trim()}
+                    className="btn-signal text-xs px-3"
+                  >
+                    {mcpBusy ? "Ekleniyor…" : "Ekle"}
+                  </button>
+                </div>
+                <p className="mt-1.5 font-mono text-[10px] text-slate-500">
+                  Örn: npx -y @modelcontextprotocol/server-filesystem /home/ilkaycan
+                </p>
+              </div>
+            </div>
+            {mcpMsg && (
+              <p role="status" className="mt-2.5 text-xs text-slate-300">
+                {mcpMsg}
+              </p>
+            )}
+          </section>
+
+          {/* Sistem Özeti */}
+          <section className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
+            <div className="flex items-center justify-between mb-3">
+              <p className="eyebrow">Sistem Özeti</p>
+              <button
+                type="button"
+                onClick={loadSummary}
+                disabled={summaryBusy}
+                className="btn-ghost text-xs"
+              >
+                {summaryBusy ? "Yenileniyor…" : "Yenile"}
+              </button>
+            </div>
+            {sysSummary ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                  <p className="font-mono text-[10px] text-slate-500">CPU</p>
+                  <p className="font-bold text-lg text-amber-200">{sysSummary.cpu_pct.toFixed(1)}%</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                  <p className="font-mono text-[10px] text-slate-500">RAM</p>
+                  <p className="font-bold text-lg text-emerald-200">{sysSummary.ram_pct.toFixed(1)}% ({sysSummary.ram_used_gb.toFixed(1)} / {sysSummary.ram_total_gb.toFixed(1)} GB)</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                  <p className="font-mono text-[10px] text-slate-500">Disk</p>
+                  <p className="font-bold text-lg text-sky-200">{sysSummary.disk_pct.toFixed(1)}% boş ({sysSummary.disk_free_gb.toFixed(1)} / {sysSummary.disk_total_gb.toFixed(1)} GB)</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                  <p className="font-mono text-[10px] text-slate-500">Uptime</p>
+                  <p className="font-bold text-lg text-amber-200">
+                    {Math.floor(sysSummary.uptime_seconds / 3600)}s {Math.floor((sysSummary.uptime_seconds % 3600) / 60)}dk
+                  </p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                  <p className="font-mono text-[10px] text-slate-500">Batarya</p>
+                  <p className="font-bold text-lg text-emerald-200">{sysSummary.battery_pct?.toString() ?? "—"}%</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                  <p className="font-mono text-[10px] text-slate-500">Ağ</p>
+                  <p className="font-bold text-lg text-sky-200">{sysSummary.network_up ? "Bağlı" : "Kapalı"}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                  <p className="font-mono text-[10px] text-slate-500">IP</p>
+                  <p className="font-bold text-lg text-amber-200 font-mono text-xs">{sysSummary.primary_ip ?? "—"}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                  <p className="font-mono text-[10px] text-slate-500">GPU</p>
+                  <p className="font-bold text-lg text-amber-200">{sysSummary.gpu_temp_c?.toFixed(1) ?? "—"}°C</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                  <p className="font-mono text-[10px] text-slate-500">Bot</p>
+                  <p className="font-bold text-lg text-emerald-200">{sysSummary.bot_running ? "Çalışıyor" : "Kapalı"}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                  <p className="font-mono text-[10px] text-slate-500">MCP</p>
+                  <p className="font-bold text-lg text-sky-200">{sysSummary.mcp_servers} sunucu, {sysSummary.mcp_connected} bağlı</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                  <p className="font-mono text-[10px] text-slate-500">Versiyon</p>
+                  <p className="font-bold text-lg text-amber-200 font-mono text-xs">{sysSummary.version}</p>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-slate-500">Özet yüklenmedi.</p>
+                <button type="button" onClick={loadSummary} disabled={summaryBusy} className="btn-signal text-xs">
+                  {summaryBusy ? "Yükleniyor…" : "Yükle"}
+                </button>
+              </div>
+            )}
+          </section>
+
+          {/* Dahili Tarayıcı */}
+          <section className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
+            <p className="eyebrow mb-3">Dahili Tarayıcı (basit)</p>
+            <p className="mb-3 text-xs leading-relaxed text-slate-400">
+              URL girip sistem tarayıcısında açabilirsin. Tam entegre WebView
+              ilerleyen sürümlerde (WebView2/CEF) eklenecek.
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="url"
+                value={browserUrl}
+                onChange={(e) => setBrowserUrl(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleBrowserGo()}
+                placeholder="https://example.com"
+                className="min-w-0 flex-1 field-input font-mono text-xs"
+                aria-label="Açılacak URL"
+              />
+              <button
+                type="button"
+                onClick={handleBrowserGo}
+                disabled={browserBusy || !browserUrl.trim()}
+                className="btn-signal"
+              >
+                {browserBusy ? "Açılıyor…" : "Aç"}
+              </button>
+            </div>
+            <p className="mt-2 font-mono text-[10px] text-slate-500">
+              Not: Şimdilik xdg-open ile sistem varsayılan tarayıcısında açılır.
+              İleride WebView tabanlı dahili sekme eklenecek.
+            </p>
           </section>
 
           <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3.5 text-xs leading-relaxed text-slate-400">

@@ -1078,3 +1078,94 @@ export async function chatWith(req: ChatWithRequest): Promise<string> {
     },
   });
 }
+
+// ---------------------------------------------------------------------------
+// v0.5.1: MCP (Model Context Protocol) + Dahili Tarayıcı + Sistem Özeti
+// ---------------------------------------------------------------------------
+
+export interface McpServerConfig {
+  name: string;
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+  enabled: boolean;
+}
+
+export interface McpConfigResponse {
+  servers: McpServerConfig[];
+}
+
+export interface McpActionResponse {
+  success: boolean;
+  error?: string;
+}
+
+/** MCP sunucularını listeler. */
+export async function mcpList(): Promise<McpConfigResponse> {
+  return invoke<McpConfigResponse>("mcp_list");
+}
+
+/** MCP sunucusu ekler/günceller. */
+export async function mcpAdd(server: McpServerConfig): Promise<McpActionResponse> {
+  return invoke<McpActionResponse>("mcp_add", { server });
+}
+
+/** MCP sunucusunu siler. */
+export async function mcpRemove(name: string): Promise<McpActionResponse> {
+  return invoke<McpActionResponse>("mcp_remove", { req: { name } });
+}
+
+/** MCP sunucusunu başlatır/bağlar. */
+export async function mcpConnect(name: string): Promise<McpActionResponse> {
+  return invoke<McpActionResponse>("mcp_connect", { req: { name } });
+}
+
+/** Sistem özeti (tüm önemli metrikler tek seferde). */
+export interface SystemSummary {
+  version: string;
+  uptime_seconds: number;
+  cpu_pct: number;
+  ram_pct: number;
+  ram_used_gb: number;
+  ram_total_gb: number;
+  disk_pct: number;
+  disk_free_gb: number;
+  disk_total_gb: number;
+  gpu_temp_c: number | null;
+  battery_pct: number | null;
+  network_up: boolean;
+  primary_ip: string | null;
+  bot_running: boolean;
+  mcp_servers: number;
+  mcp_connected: number;
+}
+
+export async function getSystemSummary(): Promise<SystemSummary> {
+  return invoke<SystemSummary>("get_system_summary");
+}
+
+/** Dahili tarayıcı için URL açma. */
+export interface BrowserNavigateRequest {
+  url: string;
+}
+
+export interface BrowserNavigateResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function browserNavigate(req: BrowserNavigateRequest): Promise<BrowserNavigateResponse> {
+  return invoke<BrowserNavigateResponse>("browser_navigate", { req });
+}
+
+/** Dahili tarayıcı - sayfa kaynağını al. */
+export interface BrowserContentResponse {
+  success: boolean;
+  html?: string;
+  title?: string;
+  error?: string;
+}
+
+export async function browserGetContent(): Promise<BrowserContentResponse> {
+  return invoke<BrowserContentResponse>("browser_get_content");
+}

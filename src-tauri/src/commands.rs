@@ -1,9 +1,11 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Emitter, State};
+use lazy_static::lazy_static;
 
 use crate::permission::{PermissionLevel, PermissionManager};
 use crate::settings::{normalize_base_url, AppSettings, ModelSettingsState, ModelSettingsView, DEFAULT_BASE_URL};
@@ -2848,6 +2850,234 @@ pub async fn bot_stop() -> Result<BotActionResponse, String> {
         success: true,
         running: bot_is_running(),
         error: if stopped { None } else { Some("Bu uygulama tarafından başlatılmış bot yok".to_string()) },
+    })
+}
+
+// ---------------------------------------------------------------------------
+// v0.5.1: MCP (Model Context Protocol) + Dahili Tarayıcı + Sistem Özeti
+// ---------------------------------------------------------------------------
+
+lazy_static::lazy_static! {
+    static ref MCP_SERVERS: Mutex<HashMap<String, McpServerConfig>> = Mutex::new(HashMap::new());
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct McpServerConfig {
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Option<HashMap<String, String>>,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct McpConfigResponse {
+    pub servers: Vec<McpServerConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct McpAddRequest {
+    pub server: McpServerConfig,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct McpRemoveRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct McpConnectRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct McpActionResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn mcp_list() -> Result<McpConfigResponse, String> {
+    let servers = MCP_SERVERS.lock().map_err(|_| "MCP kilidi zehirlendi".to_string())?;
+    Ok(McpConfigResponse {
+        servers: servers.values().cloned().collect(),
+    })
+}
+
+#[tauri::command]
+pub async fn mcp_add(req: McpAddRequest) -> Result<McpActionResponse, String> {
+    let mut servers = MCP_SERVERS.lock().map_err(|_| "MCP kilidi zehirlendi".to_string())?;
+    if servers.contains_key(&req.server.name) {
+        return Ok(McpActionResponse {
+            success: false,
+            error: Some(format!("'{}' adlı sunucu zaten var", req.server.name)),
+        });
+    }
+    servers.insert(req.server.name.clone(), req.server);
+    Ok(McpActionResponse { success: true, error: None })
+}
+
+#[tauri::command]
+pub async fn mcp_remove(req: McpRemoveRequest) -> Result<McpActionResponse, String> {
+    let mut servers = MCP_SERVERS.lock().map_err(|_| "MCP kilidi zehirlendi".to_string())?;
+    if servers.remove(&req.name).is_none() {
+        return Ok(McpActionResponse {
+            success: false,
+            error: Some(format!("'{}' adlı sunucu bulunamadı", req.name)),
+        });
+    }
+    Ok(McpActionResponse { success: true, error: None })
+}
+
+#[tauri::command]
+pub async fn mcp_connect(req: McpConnectRequest) -> Result<McpActionResponse, String> {
+    let servers = MCP_SERVERS.lock().map_err(|_| "MCP kilidi zehirlendi".to_string())?;
+    if !servers.contains_key(&req.name) {
+        return Ok(McpActionResponse {
+            success: false,
+            error: Some(format!("'{}' adlı sunucu bulunamadı", req.name)),
+        });
+    }
+    Ok(McpActionResponse {
+        success: true,
+        error: Some("MCP bağlantısı şimdilik yerel konfigürasyon kaydı; istemci tarafında bağlanacak".to_string()),
+    })
+}
+
+// --- Dahili tarayıcı (basit webview veya xdg-open fallback) ---
+
+#[derive(Debug, Deserialize)]
+pub struct BrowserNavigateRequest {
+    pub url: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BrowserNavigateResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn browser_navigate(req: BrowserNavigateRequest) -> Result<BrowserNavigateResponse, String> {
+    let url = req.url.trim();
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Ok(BrowserNavigateResponse {
+            success: false,
+            error: Some("URL http:// veya https:// ile başlamalı".to_string()),
+        });
+    }
+    // Basit fallback: xdg-open ile sistem tarayıcısında aç.
+    let result = Command::new("xdg-open").arg(url).spawn();
+    match result {
+        Ok(_) => Ok(BrowserNavigateResponse { success: true, error: None }),
+        Err(e) => Ok(BrowserNavigateResponse {
+            success: false,
+            error: Some(format!("Tarayıcı açılamadı: {e}")),
+        }),
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct BrowserContentResponse {
+    pub success: bool,
+    pub html: Option<String>,
+    pub title: Option<String>,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn browser_get_content() -> Result<BrowserContentResponse, String> {
+    Ok(BrowserContentResponse {
+        success: false,
+        html: None,
+        title: None,
+        error: Some("Dahili tarayıcı içeriği okuma henüz uygulanmadı (WebView2/CEF gerektirir)".to_string()),
+    })
+}
+
+// --- Sistem Özeti (tek seferde tüm metrikler) ---
+
+#[derive(Debug, Serialize)]
+pub struct SystemSummary {
+    pub version: String,
+    pub uptime_seconds: u64,
+    pub cpu_pct: f64,
+    pub ram_pct: f64,
+    pub ram_used_gb: f64,
+    pub ram_total_gb: f64,
+    pub disk_pct: f64,
+    pub disk_free_gb: f64,
+    pub disk_total_gb: f64,
+    pub gpu_temp_c: Option<f64>,
+    pub battery_pct: Option<u8>,
+    pub network_up: bool,
+    pub primary_ip: Option<String>,
+    pub bot_running: bool,
+    pub mcp_servers: usize,
+    pub mcp_connected: usize,
+}
+
+#[tauri::command]
+pub async fn get_system_summary() -> Result<SystemSummary, String> {
+    // CPU/RAM
+    let (total_kb, avail_kb) = parse_meminfo(&std::fs::read_to_string("/proc/meminfo").unwrap_or_default());
+    let total_gb = total_kb as f64 / 1_048_576.0;
+    let used_gb = (total_kb.saturating_sub(avail_kb)) as f64 / 1_048_576.0;
+    let ram_pct = if total_kb > 0 { used_gb / total_gb * 100.0 } else { 0.0 };
+
+    let cpu_pct = {
+        let a = read_cpu_times();
+        std::thread::sleep(Duration::from_millis(150));
+        let b = read_cpu_times();
+        match (a, b) {
+            (Some((idle_a, total_a)), Some((idle_b, total_b))) if total_b > total_a => {
+                let d_total = (total_b - total_a) as f64;
+                let d_idle = (idle_b - idle_a) as f64;
+                (1.0 - d_idle / d_total) * 100.0
+            }
+            _ => 0.0,
+        }
+    };
+
+    // Disk
+    let disk = read_disk();
+
+    // Batarya
+    let battery = read_battery();
+
+    // Ağ
+    let nets = read_network();
+    let network_up = nets.iter().any(|n| n.up);
+    let primary_ip = nets.iter().find_map(|n| n.ip.clone());
+
+    // Bot
+    let bot_running = bot_is_running();
+
+    // MCP
+    let mcp_servers = MCP_SERVERS.lock().map(|s| s.len()).unwrap_or(0);
+    let mcp_connected = 0; // henüz takip edilmiyor
+
+    Ok(SystemSummary {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        uptime_seconds: std::fs::read_to_string("/proc/uptime")
+            .ok()
+            .and_then(|t| t.split_whitespace().next()?.parse::<f64>().ok())
+            .map(|v| v as u64)
+            .unwrap_or(0),
+        cpu_pct: cpu_pct.round(),
+        ram_pct: ram_pct.round(),
+        ram_used_gb: (used_gb * 10.0).round() / 10.0,
+        ram_total_gb: (total_gb * 10.0).round() / 10.0,
+        disk_pct: disk.pct.round(),
+        disk_free_gb: (disk.avail_gb * 10.0).round() / 10.0,
+        disk_total_gb: (disk.total_gb * 10.0).round() / 10.0,
+        gpu_temp_c: read_gpu_temp_c(),
+        battery_pct: battery.percent,
+        network_up,
+        primary_ip,
+        bot_running,
+        mcp_servers,
+        mcp_connected,
     })
 }
 
