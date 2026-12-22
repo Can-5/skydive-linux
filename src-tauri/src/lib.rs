@@ -128,7 +128,17 @@ pub fn run() {
                 let _ = app_handle_for_connect.emit("sidecar-connected", serde_json::json!({}));
             });
 
-            // --- Dynamic Island penceresini otomatik aç (üst-ekran pills overlay) ---
+            // --- Dynamic Island: ekranın üst-ortasında, tıklanabilir/odaklanabilir overlay ---
+            let island_w = 560.0;
+            let (island_x, island_y) = app
+                .primary_monitor()
+                .ok()
+                .flatten()
+                .map(|m| {
+                    let logical_w = m.size().width as f64 / m.scale_factor();
+                    (((logical_w - island_w) / 2.0).max(0.0), 8.0)
+                })
+                .unwrap_or((0.0, 8.0));
             let island = tauri::WebviewWindowBuilder::new(
                 app,
                 "dynamic-island",
@@ -138,7 +148,10 @@ pub fn run() {
             .transparent(true)
             .decorations(false)
             .skip_taskbar(true)
-            .inner_size(460.0, 80.0)
+            .focusable(true)
+            .resizable(false)
+            .inner_size(island_w, 170.0)
+            .position(island_x, island_y)
             .build()?;
             let _ = island.show();
 

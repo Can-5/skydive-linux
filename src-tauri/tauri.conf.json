@@ -16,21 +16,6 @@
         "height": 800,
         "resizable": true,
         "fullscreen": false
-      },
-      {
-        "label": "dynamic-island",
-        "title": "Dynamic Island",
-        "url": "/?island",
-        "width": 460,
-        "height": 80,
-        "resizable": false,
-        "fullscreen": false,
-        "alwaysOnTop": true,
-        "transparent": true,
-        "decorations": false,
-        "skipTaskbar": true,
-        "focus": false,
-        "visible": true
       }
     ],
     "security": {
