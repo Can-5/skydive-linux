@@ -623,3 +623,404 @@ export async function cloneGithub(
     ...(dest ? { dest } : {}),
   });
 }
+
+// ---------------------------------------------------------------------------
+// v0.4.4: 30 yeni özellik — API wrapperları
+// ---------------------------------------------------------------------------
+
+export interface WifiNetwork {
+  ssid: string;
+  signal: number;
+  security: string;
+  active: boolean;
+}
+
+export interface WifiNetworksResponse {
+  networks: WifiNetwork[];
+}
+
+export async function wifiNetworks(): Promise<WifiNetworksResponse> {
+  return invoke<WifiNetworksResponse>("wifi_networks");
+}
+
+export interface BluetoothStatusResponse {
+  powered: boolean;
+  discoverable: boolean;
+}
+
+export async function bluetoothStatus(): Promise<BluetoothStatusResponse> {
+  return invoke<BluetoothStatusResponse>("bluetooth_status");
+}
+
+export interface BluetoothToggleRequest {
+  enable: boolean;
+}
+
+export interface BluetoothToggleResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function bluetoothToggle(
+  req: BluetoothToggleRequest
+): Promise<BluetoothToggleResponse> {
+  return invoke<BluetoothToggleResponse>("bluetooth_toggle", { req });
+}
+
+export interface BluetoothDevice {
+  mac: string;
+  name: string;
+  paired: boolean;
+  connected: boolean;
+}
+
+export interface BluetoothDevicesResponse {
+  devices: BluetoothDevice[];
+}
+
+export async function bluetoothDevices(): Promise<BluetoothDevicesResponse> {
+  return invoke<BluetoothDevicesResponse>("bluetooth_devices");
+}
+
+export interface AudioSink {
+  index: number;
+  name: string;
+  state: string;
+}
+
+export interface AudioSinksResponse {
+  sinks: AudioSink[];
+}
+
+export async function audioSinks(): Promise<AudioSinksResponse> {
+  return invoke<AudioSinksResponse>("audio_sinks");
+}
+
+export interface SetDefaultSinkRequest {
+  sinkIndex: number;
+}
+
+export interface SetDefaultSinkResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function audioSetDefaultSink(
+  req: SetDefaultSinkRequest
+): Promise<SetDefaultSinkResponse> {
+  return invoke<SetDefaultSinkResponse>("audio_set_default_sink", { req });
+}
+
+export interface AudioSource {
+  index: number;
+  name: string;
+  state: string;
+}
+
+export interface AudioSourcesResponse {
+  sources: AudioSource[];
+}
+
+export async function audioSources(): Promise<AudioSourcesResponse> {
+  return invoke<AudioSourcesResponse>("audio_sources");
+}
+
+export interface SetDefaultSourceRequest {
+  sourceIndex: number;
+}
+
+export interface SetDefaultSourceResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function audioSetDefaultSource(
+  req: SetDefaultSourceRequest
+): Promise<SetDefaultSourceResponse> {
+  return invoke<SetDefaultSourceResponse>("audio_set_default_source", { req });
+}
+
+export interface AudioVolumeSinkRequest {
+  sinkIndex: number;
+  volume: number;
+}
+
+export interface AudioVolumeSinkResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function audioVolumeSink(
+  req: AudioVolumeSinkRequest
+): Promise<AudioVolumeSinkResponse> {
+  return invoke<AudioVolumeSinkResponse>("audio_volume_sink", { req });
+}
+
+export interface DisplayResolution {
+  width: number;
+  height: number;
+  refresh: number;
+  current: boolean;
+}
+
+export interface DisplayResolutionsResponse {
+  resolutions: DisplayResolution[];
+}
+
+export async function displayResolutions(): Promise<DisplayResolutionsResponse> {
+  return invoke<DisplayResolutionsResponse>("display_resolutions");
+}
+
+export interface SetResolutionRequest {
+  display: string;
+  width: number;
+  height: number;
+}
+
+export interface SetResolutionResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function displaySetResolution(
+  req: SetResolutionRequest
+): Promise<SetResolutionResponse> {
+  return invoke<SetResolutionResponse>("display_set_resolution", { req });
+}
+
+export interface DisplayOrientationsResponse {
+  orientations: string[];
+}
+
+export async function displayOrientations(): Promise<DisplayOrientationsResponse> {
+  return invoke<DisplayOrientationsResponse>("display_orientations");
+}
+
+export interface SetOrientationRequest {
+  display: string;
+  orientation: string;
+}
+
+export interface SetOrientationResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function displaySetOrientation(
+  req: SetOrientationRequest
+): Promise<SetOrientationResponse> {
+  return invoke<SetOrientationResponse>("display_set_orientation", { req });
+}
+
+export interface ScreenLockTimeoutResponse {
+  seconds: number;
+}
+
+export async function screenLockTimeout(): Promise<ScreenLockTimeoutResponse> {
+  return invoke<ScreenLockTimeoutResponse>("screen_lock_timeout");
+}
+
+export interface SetScreenLockTimeoutRequest {
+  seconds: number;
+}
+
+export interface SetScreenLockTimeoutResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function setScreenLockTimeout(
+  req: SetScreenLockTimeoutRequest
+): Promise<SetScreenLockTimeoutResponse> {
+  return invoke<SetScreenLockTimeoutResponse>("set_screen_lock_timeout", { req });
+}
+
+export interface UserAccount {
+  username: string;
+  uid: number;
+  shell: string;
+}
+
+export interface UserListResponse {
+  users: UserAccount[];
+}
+
+export async function userList(): Promise<UserListResponse> {
+  return invoke<UserListResponse>("user_list");
+}
+
+export interface UserAddRequest {
+  username: string;
+}
+
+export interface UserAddResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function userAdd(req: UserAddRequest): Promise<UserAddResponse> {
+  return invoke<UserAddResponse>("user_add", { req });
+}
+
+export interface UserSetPasswordRequest {
+  username: string;
+  password: string;
+}
+
+export interface UserSetPasswordResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function userSetPassword(
+  req: UserSetPasswordRequest
+): Promise<UserSetPasswordResponse> {
+  return invoke<UserSetPasswordResponse>("user_set_password", { req });
+}
+
+export interface FirewallStatusResponse {
+  enabled: boolean;
+  state: string;
+}
+
+export async function firewallStatus(): Promise<FirewallStatusResponse> {
+  return invoke<FirewallStatusResponse>("firewall_status");
+}
+
+export interface FirewallToggleRequest {
+  enable: boolean;
+}
+
+export interface FirewallToggleResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function firewallToggle(
+  req: FirewallToggleRequest
+): Promise<FirewallToggleResponse> {
+  return invoke<FirewallToggleResponse>("firewall_toggle", { req });
+}
+
+export interface ServiceView {
+  name: string;
+  state: string;
+}
+
+export interface ServiceListResponse {
+  services: ServiceView[];
+}
+
+export async function serviceList(): Promise<ServiceListResponse> {
+  return invoke<ServiceListResponse>("service_list");
+}
+
+export interface ServiceStartRequest {
+  name: string;
+}
+
+export interface ServiceStartResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function serviceStart(req: ServiceStartRequest): Promise<ServiceStartResponse> {
+  return invoke<ServiceStartResponse>("service_start", { req });
+}
+
+export interface ServiceStopRequest {
+  name: string;
+}
+
+export interface ServiceStopResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function serviceStop(req: ServiceStopRequest): Promise<ServiceStopResponse> {
+  return invoke<ServiceStopResponse>("service_stop", { req });
+}
+
+export interface StartupApp {
+  name: string;
+  command: string;
+}
+
+export interface StartupAppsResponse {
+  apps: StartupApp[];
+}
+
+export async function startupApps(): Promise<StartupAppsResponse> {
+  return invoke<StartupAppsResponse>("startup_apps");
+}
+
+export interface PrinterView {
+  name: string;
+  state: string;
+}
+
+export interface PrinterListResponse {
+  printers: PrinterView[];
+}
+
+export async function printerList(): Promise<PrinterListResponse> {
+  return invoke<PrinterListResponse>("printer_list");
+}
+
+export interface PrinterAddRequest {
+  name: string;
+  deviceUri: string;
+}
+
+export interface PrinterAddResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function printerAdd(req: PrinterAddRequest): Promise<PrinterAddResponse> {
+  return invoke<PrinterAddResponse>("printer_add", { req });
+}
+
+export interface PrinterTestRequest {
+  name: string;
+}
+
+export interface PrinterTestResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function printerTest(req: PrinterTestRequest): Promise<PrinterTestResponse> {
+  return invoke<PrinterTestResponse>("printer_test", { req });
+}
+
+export interface CacheCleanResponse {
+  freedMb: number;
+  message: string;
+}
+
+export async function cacheClean(): Promise<CacheCleanResponse> {
+  return invoke<CacheCleanResponse>("cache_clean");
+}
+
+export interface TrashEmptyResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function trashEmpty(): Promise<TrashEmptyResponse> {
+  return invoke<TrashEmptyResponse>("trash_empty");
+}
+
+export interface SystemLogEntry {
+  timestamp: string;
+  message: string;
+}
+
+export interface SystemLogsResponse {
+  logs: SystemLogEntry[];
+}
+
+export async function systemLogs(): Promise<SystemLogsResponse> {
+  return invoke<SystemLogsResponse>("system_logs");
+}

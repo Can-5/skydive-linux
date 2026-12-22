@@ -393,3 +393,96 @@ export function UpdateIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+export function BluetoothIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M15.4 13a2.4 2.4 0 0 1-2.4 2.4v-4.8a2.4 2.4 0 0 1 2.4 2.4zM3.9 17.4a2.1 2.1 0 0 1 2.1-2.1h9.2a2.1 2.1 0 0 1 2.1 2.1v0a2.1 2.1 0 0 1-2.1 2.1H6a2.1 2.1 0 0 1-2.1-2.1z" />
+      <circle cx="12" cy="8" r="7" />
+    </svg>
+  );
+}
+
+export function BluetoothOffIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M15.4 13a2.4 2.4 0 0 1-2.4 2.4v-4.8a2.4 2.4 0 0 1 2.4 2.4zM3.9 17.4a2.1 2.1 0 0 1 2.1-2.1h9.2a2.1 2.1 0 0 1 2.1 2.1v0a2.1 2.1 0 0 1-2.1 2.1H6a2.1 2.1 0 0 1-2.1-2.1z" />
+      <circle cx="12" cy="8" r="7" />
+      <line x1="1" y1="1" x2="23" y2="23" />
+    </svg>
+  );
+}
+
+export function SpeakerIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 5" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07M17.34 16.34a9 9 0 0 1 0 12.72M14.93 14.93a13 13 0 0 1 0 18.14" />
+    </svg>
+  );
+}
+
+export function UserIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+      <circle cx="12" cy="7" r="4" />
+    </svg>
+  );
+}
+
+export function UserAddIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+      <circle cx="12" cy="7" r="4" />
+      <line x1="16" y1="16" x2="16" y2="8" />
+      <line x1="12" y1="20" x2="16" y2="20" />
+    </svg>
+  );
+}
+
+export function FirewallIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    </svg>
+  );
+}
+
+export function ServiceIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M5 12h14M12 5l7 7-7 7" />
+    </svg>
+  );
+}
+
+export function PrinterIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M17 17v2a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-2M17 17h4M7 17h4M10 21v-5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v5z" />
+      <path d="M12 12h4" />
+    </svg>
+  );
+}
+
+export function LogIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M12 1V4" />
+      <path d="M4 7H4" />
+      <path d="M13 3V6" />
+      <path d="M4 13H4" />
+      <path d="M13 9V12" />
+      <path d="M10 3L3 10" />
+      <path d="M14 3l7 7" />
+      <path d="M10 13L3 20" />
+      <path d="M14 13l7 7" />
+      <path d="M2 10h14" />
+      <path d="M2 14h14" />
+      <path d="M2 18h14" />
+    </svg>
+  );
+}

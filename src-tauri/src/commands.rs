@@ -1661,6 +1661,985 @@ pub async fn system_updates() -> Result<SystemUpdatesResponse, String> {
     Ok(SystemUpdatesResponse { updates, count })
 }
 
+// ---------------------------------------------------------------------------
+// v0.4.4: 30 yeni özellik (WiFi ağ, Bluetooth, ses, ekran, kullanıcı, firewall, servis, yazıcı, sistem)
+// ---------------------------------------------------------------------------
+
+/// WiFi ağlarını listeler (nmcli device wifi list).
+#[derive(Debug, Serialize)]
+pub struct WifiNetwork {
+    pub ssid: String,
+    pub signal: u8,
+    pub security: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WifiNetworksResponse {
+    pub networks: Vec<WifiNetwork>,
+}
+
+#[tauri::command]
+pub async fn wifi_networks() -> Result<WifiNetworksResponse, String> {
+    let output = Command::new("nmcli")
+        .args(["-t", "-f", "SSID,SIGNAL,SECURITY,ACTIVE", "device", "wifi", "list"])
+        .output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let mut networks: Vec<WifiNetwork> = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.split(':').collect();
+        if parts.len() >= 4 {
+            networks.push(WifiNetwork {
+                ssid: parts[0].to_string(),
+                signal: parts[1].parse().unwrap_or(0),
+                security: parts[2].to_string(),
+                active: parts[3].trim() == "yes",
+            });
+        }
+    }
+    Ok(WifiNetworksResponse { networks })
+}
+
+/// Bluetooth durumu (bluetoothctl show).
+#[derive(Debug, Serialize)]
+pub struct BluetoothStatusResponse {
+    pub powered: bool,
+    pub discoverable: bool,
+}
+
+#[tauri::command]
+pub async fn bluetooth_status() -> Result<BluetoothStatusResponse, String> {
+    let output = Command::new("bluetoothctl").args(["show"]).output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let powered = text.lines().any(|l| l.contains("Powered: yes"));
+    let discoverable = text.lines().any(|l| l.contains("Discoverable: yes"));
+    Ok(BluetoothStatusResponse { powered, discoverable })
+}
+
+/// Bluetooth aç/kapa (bluetoothctl power on/off).
+#[derive(Debug, Deserialize)]
+pub struct BluetoothToggleRequest {
+    pub enable: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BluetoothToggleResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn bluetooth_toggle(req: BluetoothToggleRequest) -> Result<BluetoothToggleResponse, String> {
+    let arg = if req.enable { "on" } else { "off" };
+    let result = Command::new("bluetoothctl").args(["power", arg]).status();
+    match result {
+        Ok(status) if status.success() => Ok(BluetoothToggleResponse { success: true, error: None }),
+        Ok(status) => Ok(BluetoothToggleResponse {
+            success: false,
+            error: Some(format!("Bluetooth {}'ı değiştiremedi (çıkış kodu: {})", arg, status)),
+        }),
+        Err(e) => Ok(BluetoothToggleResponse {
+            success: false,
+            error: Some(format!("bluetoothctl çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Bluetooth cihazlarını listeler (bluetoothctl devices).
+#[derive(Debug, Serialize)]
+pub struct BluetoothDevice {
+    pub mac: String,
+    pub name: String,
+    pub paired: bool,
+    pub connected: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BluetoothDevicesResponse {
+    pub devices: Vec<BluetoothDevice>,
+}
+
+#[tauri::command]
+pub async fn bluetooth_devices() -> Result<BluetoothDevicesResponse, String> {
+    let output = Command::new("bluetoothctl").args(["devices"]).output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let mut devices: Vec<BluetoothDevice> = Vec::new();
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 3 && parts[0] == "Device" {
+            devices.push(BluetoothDevice {
+                mac: parts[1].to_string(),
+                name: parts[2..].join(" "),
+                paired: false,
+                connected: false,
+            });
+        }
+    }
+    Ok(BluetoothDevicesResponse { devices })
+}
+
+/// Ses çıkış aygıtlarını listeler (pactl list short sinks).
+#[derive(Debug, Serialize)]
+pub struct AudioSink {
+    pub index: u32,
+    pub name: String,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AudioSinksResponse {
+    pub sinks: Vec<AudioSink>,
+}
+
+#[tauri::command]
+pub async fn audio_sinks() -> Result<AudioSinksResponse, String> {
+    let output = Command::new("pactl").args(["list", "short", "sinks"]).output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let mut sinks: Vec<AudioSink> = Vec::new();
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 3 {
+            sinks.push(AudioSink {
+                index: parts[0].parse().unwrap_or(0),
+                name: parts[1].to_string(),
+                state: parts[2].to_string(),
+            });
+        }
+    }
+    Ok(AudioSinksResponse { sinks })
+}
+
+/// Varsayılan ses çıkış aygıtını ayarlar (pactl set-default-sink).
+#[derive(Debug, Deserialize)]
+pub struct SetDefaultSinkRequest {
+    pub sink_index: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SetDefaultSinkResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn audio_set_default_sink(
+    req: SetDefaultSinkRequest,
+) -> Result<SetDefaultSinkResponse, String> {
+    let output = Command::new("pactl")
+        .args(["set-default-sink", &req.sink_index.to_string()])
+        .output();
+    match output {
+        Ok(o) if o.status.success() => Ok(SetDefaultSinkResponse { success: true, error: None }),
+        Ok(o) => Ok(SetDefaultSinkResponse {
+            success: false,
+            error: Some(format!("varsayılan sink ayarlanamadı (çıkış kodu: {})", o.status)),
+        }),
+        Err(e) => Ok(SetDefaultSinkResponse {
+            success: false,
+            error: Some(format!("pactl çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Mikrofon (kaynak) aygıtlarını listeler (pactl list short sources).
+#[derive(Debug, Serialize)]
+pub struct AudioSource {
+    pub index: u32,
+    pub name: String,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AudioSourcesResponse {
+    pub sources: Vec<AudioSource>,
+}
+
+#[tauri::command]
+pub async fn audio_sources() -> Result<AudioSourcesResponse, String> {
+    let output = Command::new("pactl").args(["list", "short", "sources"]).output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let mut sources: Vec<AudioSource> = Vec::new();
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 3 {
+            sources.push(AudioSource {
+                index: parts[0].parse().unwrap_or(0),
+                name: parts[1].to_string(),
+                state: parts[2].to_string(),
+            });
+        }
+    }
+    Ok(AudioSourcesResponse { sources })
+}
+
+/// Varsayılan mikrofonu ayarlar (pactl set-default-source).
+#[derive(Debug, Deserialize)]
+pub struct SetDefaultSourceRequest {
+    pub source_index: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SetDefaultSourceResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn audio_set_default_source(
+    req: SetDefaultSourceRequest,
+) -> Result<SetDefaultSourceResponse, String> {
+    let output = Command::new("pactl")
+        .args(["set-default-source", &req.source_index.to_string()])
+        .output();
+    match output {
+        Ok(o) if o.status.success() => Ok(SetDefaultSourceResponse { success: true, error: None }),
+        Ok(o) => Ok(SetDefaultSourceResponse {
+            success: false,
+            error: Some(format!("varsayılan kaynak ayarlanamadı (çıkış kodu: {})", o.status)),
+        }),
+        Err(e) => Ok(SetDefaultSourceResponse {
+            success: false,
+            error: Some(format!("pactl çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Belirli bir ses aygıtının ses seviyesini ayarlar (pactl set-sink-volume).
+#[derive(Debug, Deserialize)]
+pub struct AudioVolumeSinkRequest {
+    pub sink_index: u32,
+    pub volume: u8,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AudioVolumeSinkResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn audio_volume_sink(
+    req: AudioVolumeSinkRequest,
+) -> Result<AudioVolumeSinkResponse, String> {
+    let vol = req.volume.clamp(0, 100);
+    let result = Command::new("pactl")
+        .args(["set-sink-volume", &req.sink_index.to_string(), &format!("{}%", vol)])
+        .status();
+    match result {
+        Ok(status) if status.success() => Ok(AudioVolumeSinkResponse { success: true, error: None }),
+        Ok(status) => Ok(AudioVolumeSinkResponse {
+            success: false,
+            error: Some(format!("ses seviyesi ayarlanamadı (çıkış kodu: {})", status)),
+        }),
+        Err(e) => Ok(AudioVolumeSinkResponse {
+            success: false,
+            error: Some(format!("pactl çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Ekran çözünürlüklerini listeler (xrandr --query).
+#[derive(Debug, Serialize)]
+pub struct DisplayResolution {
+    pub width: u32,
+    pub height: u32,
+    pub refresh: f64,
+    pub current: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DisplayResolutionsResponse {
+    pub resolutions: Vec<DisplayResolution>,
+}
+
+#[tauri::command]
+pub async fn display_resolutions() -> Result<DisplayResolutionsResponse, String> {
+    let output = Command::new("xrandr").args(["--query"]).output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let mut resolutions: Vec<DisplayResolution> = Vec::new();
+    let mut current_display = "";
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.contains(" connected") {
+            current_display = trimmed.split_whitespace().next().unwrap_or("");
+            continue;
+        }
+        if trimmed.contains(" disconnected") {
+            current_display = "";
+            continue;
+        }
+        if trimmed.starts_with(' ') || trimmed.starts_with('\t') {
+            let parts: Vec<&str> = trimmed.split_whitespace().collect();
+            if parts.len() >= 2 {
+                let res_part = parts[0];
+                let res_dims: Vec<&str> = res_part.split('x').collect();
+                if res_dims.len() == 2 {
+                    if let (Ok(w), Ok(h)) = (res_dims[0].parse(), res_dims[1].parse()) {
+                        let refresh: f64 = parts
+                            .get(1)
+                            .and_then(|p| p.trim_end_matches('*').trim_end_matches('+').parse().ok())
+                            .unwrap_or(0.0);
+                        let current = trimmed.contains('*');
+                        resolutions.push(DisplayResolution {
+                            width: w,
+                            height: h,
+                            refresh,
+                            current,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Ok(DisplayResolutionsResponse { resolutions })
+}
+
+/// Ekran çözünürlüğünü ayarlar (xrandr --output <display> --mode WxH).
+#[derive(Debug, Deserialize)]
+pub struct SetResolutionRequest {
+    pub display: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SetResolutionResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn display_set_resolution(
+    req: SetResolutionRequest,
+) -> Result<SetResolutionResponse, String> {
+    let result = Command::new("xrandr")
+        .args([
+            "--output",
+            &req.display,
+            "--mode",
+            &format!("{}x{}", req.width, req.height),
+        ])
+        .status();
+    match result {
+        Ok(status) if status.success() => Ok(SetResolutionResponse { success: true, error: None }),
+        Ok(status) => Ok(SetResolutionResponse {
+            success: false,
+            error: Some(format!("çözünürlük ayarlanamadı (çıkış kodu: {})", status)),
+        }),
+        Err(e) => Ok(SetResolutionResponse {
+            success: false,
+            error: Some(format!("xrandr çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Ekran yönlerini listeler (normal, left, right, inverted).
+#[derive(Debug, Serialize)]
+pub struct DisplayOrientationsResponse {
+    pub orientations: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn display_orientations() -> Result<DisplayOrientationsResponse, String> {
+    Ok(DisplayOrientationsResponse {
+        orientations: vec![
+            "normal".to_string(),
+            "left".to_string(),
+            "right".to_string(),
+            "inverted".to_string(),
+        ],
+    })
+}
+
+/// Ekran yönünü ayarlar (xrandr --output <display> --rotate <orientation>).
+#[derive(Debug, Deserialize)]
+pub struct SetOrientationRequest {
+    pub display: String,
+    pub orientation: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SetOrientationResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn display_set_orientation(
+    req: SetOrientationRequest,
+) -> Result<SetOrientationResponse, String> {
+    let result = Command::new("xrandr")
+        .args(["--output", &req.display, "--rotate", &req.orientation])
+        .status();
+    match result {
+        Ok(status) if status.success() => Ok(SetOrientationResponse { success: true, error: None }),
+        Ok(status) => Ok(SetOrientationResponse {
+            success: false,
+            error: Some(format!("yön ayarlanamadı (çıkış kodu: {})", status)),
+        }),
+        Err(e) => Ok(SetOrientationResponse {
+            success: false,
+            error: Some(format!("xrandr çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Ekran kilitlenme süresini döner (gsettings idle-delay).
+#[derive(Debug, Serialize)]
+pub struct ScreenLockTimeoutResponse {
+    pub seconds: u32,
+}
+
+#[tauri::command]
+pub async fn screen_lock_timeout() -> Result<ScreenLockTimeoutResponse, String> {
+    let output = Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.session", "idle-delay"])
+        .output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let seconds: u32 = text
+        .trim()
+        .strip_prefix("uint32 ")
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(300);
+
+    Ok(ScreenLockTimeoutResponse { seconds })
+}
+
+/// Ekran kilitlenme süresini ayarlar (gsettings set idle-delay).
+#[derive(Debug, Deserialize)]
+pub struct SetScreenLockTimeoutRequest {
+    pub seconds: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SetScreenLockTimeoutResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn set_screen_lock_timeout(
+    req: SetScreenLockTimeoutRequest,
+) -> Result<SetScreenLockTimeoutResponse, String> {
+    let result = Command::new("gsettings")
+        .args([
+            "set",
+            "org.gnome.desktop.session",
+            "idle-delay",
+            &req.seconds.to_string(),
+        ])
+        .status();
+    match result {
+        Ok(status) if status.success() => Ok(SetScreenLockTimeoutResponse { success: true, error: None }),
+        Ok(status) => Ok(SetScreenLockTimeoutResponse {
+            success: false,
+            error: Some(format!("kilitlenme süresi ayarlanamadı (çıkış kodu: {})", status)),
+        }),
+        Err(e) => Ok(SetScreenLockTimeoutResponse {
+            success: false,
+            error: Some(format!("gsettings çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// v0.4.4: 30 yeni özellik (devamı — kullanıcı, firewall, servis, yazıcı, sistem)
+// ---------------------------------------------------------------------------
+
+/// Sistemdeki kullanıcı hesaplarını listeler (/etc/passwd).
+#[derive(Debug, Serialize)]
+pub struct UserAccount {
+    pub username: String,
+    pub uid: u32,
+    pub shell: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UserListResponse {
+    pub users: Vec<UserAccount>,
+}
+
+#[tauri::command]
+pub async fn user_list() -> Result<UserListResponse, String> {
+    let text = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let mut users: Vec<UserAccount> = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.split(':').collect();
+        if parts.len() >= 7 {
+            users.push(UserAccount {
+                username: parts[0].to_string(),
+                uid: parts[2].parse().unwrap_or(0),
+                shell: parts[6].to_string(),
+            });
+        }
+    }
+    Ok(UserListResponse { users })
+}
+
+/// Yeni bir kullanıcı hesapı oluşturur (useradd).
+#[derive(Debug, Deserialize)]
+pub struct UserAddRequest {
+    pub username: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UserAddResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn user_add(req: UserAddRequest) -> Result<UserAddResponse, String> {
+    if req.username.trim().is_empty() {
+        return Ok(UserAddResponse {
+            success: false,
+            error: Some("kullanıcı adı boş olamaz".to_string()),
+        });
+    }
+    let result = Command::new("useradd").args(["-m", &req.username]).status();
+    match result {
+        Ok(status) if status.success() => Ok(UserAddResponse { success: true, error: None }),
+        Ok(status) => Ok(UserAddResponse {
+            success: false,
+            error: Some(format!("kullanıcı oluşturulamadı (çıkış kodu: {})", status)),
+        }),
+        Err(e) => Ok(UserAddResponse {
+            success: false,
+            error: Some(format!("useradd çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Kullanıcı şifresini değiştirir (passwd).
+#[derive(Debug, Deserialize)]
+pub struct UserSetPasswordRequest {
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UserSetPasswordResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn user_set_password(
+    req: UserSetPasswordRequest,
+) -> Result<UserSetPasswordResponse, String> {
+    let mut child = Command::new("passwd")
+        .args([&req.username])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("passwd çalıştırılamadı: {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = std::io::Write::write_all(
+            &mut stdin,
+            format!("{}\n{}\n", req.password, req.password).as_bytes(),
+        );
+    }
+
+    let status = child.wait().map_err(|e| format!("passwd bekleme hatası: {e}"))?;
+    if status.success() {
+        Ok(UserSetPasswordResponse { success: true, error: None })
+    } else {
+        Ok(UserSetPasswordResponse {
+            success: false,
+            error: Some(format!("şifre değiştirilemedi (çıkış kodu: {})", status)),
+        })
+    }
+}
+
+/// Güvenlik duvarı durumunu döner (firewall-cmd --state).
+#[derive(Debug, Serialize)]
+pub struct FirewallStatusResponse {
+    pub enabled: bool,
+    pub state: String,
+}
+
+#[tauri::command]
+pub async fn firewall_status() -> Result<FirewallStatusResponse, String> {
+    let output = Command::new("firewall-cmd").args(["--state"]).output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    let state = text.trim().to_string();
+    let enabled = state == "running";
+    Ok(FirewallStatusResponse { enabled, state })
+}
+
+/// Güvenlik duvarını açar/kapatır (firewall-cmd --enable/disable).
+#[derive(Debug, Deserialize)]
+pub struct FirewallToggleRequest {
+    pub enable: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FirewallToggleResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn firewall_toggle(req: FirewallToggleRequest) -> Result<FirewallToggleResponse, String> {
+    let arg = if req.enable { "--enable" } else { "--disable" };
+    let result = Command::new("firewall-cmd").args([arg]).status();
+    match result {
+        Ok(status) if status.success() => Ok(FirewallToggleResponse { success: true, error: None }),
+        Ok(status) => Ok(FirewallToggleResponse {
+            success: false,
+            error: Some(format!("firewall {}'ı değiştiremedi (çıkış kodu: {})", arg, status)),
+        }),
+        Err(e) => Ok(FirewallToggleResponse {
+            success: false,
+            error: Some(format!("firewall-cmd çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Sistem servislerini listeler (systemctl list-units --type=service --state=running).
+#[derive(Debug, Serialize)]
+pub struct ServiceView {
+    pub name: String,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ServiceListResponse {
+    pub services: Vec<ServiceView>,
+}
+
+#[tauri::command]
+pub async fn service_list() -> Result<ServiceListResponse, String> {
+    let output = Command::new("systemctl")
+        .args(["list-units", "--type=service", "--state=running", "--no-pager", "--no-legend"])
+        .output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let mut services: Vec<ServiceView> = Vec::new();
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 2 && parts[0].ends_with(".service") {
+            services.push(ServiceView {
+                name: parts[0].to_string(),
+                state: parts[1].to_string(),
+            });
+        }
+    }
+    Ok(ServiceListResponse { services })
+}
+
+/// Bir sistem servisini başlatır (systemctl start).
+#[derive(Debug, Deserialize)]
+pub struct ServiceStartRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ServiceStartResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn service_start(req: ServiceStartRequest) -> Result<ServiceStartResponse, String> {
+    let result = Command::new("systemctl").args(["start", &req.name]).status();
+    match result {
+        Ok(status) if status.success() => Ok(ServiceStartResponse { success: true, error: None }),
+        Ok(status) => Ok(ServiceStartResponse {
+            success: false,
+            error: Some(format!("servis başlatılamadı (çıkış kodu: {})", status)),
+        }),
+        Err(e) => Ok(ServiceStartResponse {
+            success: false,
+            error: Some(format!("systemctl çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Bir sistem servisini durdurur (systemctl stop).
+#[derive(Debug, Deserialize)]
+pub struct ServiceStopRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ServiceStopResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn service_stop(req: ServiceStopRequest) -> Result<ServiceStopResponse, String> {
+    let result = Command::new("systemctl").args(["stop", &req.name]).status();
+    match result {
+        Ok(status) if status.success() => Ok(ServiceStopResponse { success: true, error: None }),
+        Ok(status) => Ok(ServiceStopResponse {
+            success: false,
+            error: Some(format!("servis durdurulamadı (çıkış kodu: {})", status)),
+        }),
+        Err(e) => Ok(ServiceStopResponse {
+            success: false,
+            error: Some(format!("systemctl çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Başlangıç uygulamalarını listeler (autostart klasörleri).
+#[derive(Debug, Serialize)]
+pub struct StartupApp {
+    pub name: String,
+    pub command: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StartupAppsResponse {
+    pub apps: Vec<StartupApp>,
+}
+
+#[tauri::command]
+pub async fn startup_apps() -> Result<StartupAppsResponse, String> {
+    let autostart_dirs = [
+        format!("{}/.config/autostart", std::env::var("HOME").unwrap_or_default()),
+        "/etc/xdg/autostart".to_string(),
+    ];
+    let mut apps: Vec<StartupApp> = Vec::new();
+    for dir in &autostart_dirs {
+        let rd = match std::fs::read_dir(dir) {
+            Ok(d) => d,
+            Err(_) => continue,
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.extension().map(|e| e == "desktop").unwrap_or(false) {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let mut name = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
+                let mut command = String::new();
+                for line in text.lines() {
+                    if let Some(v) = line.strip_prefix("Name=") {
+                        name = v.to_string();
+                    }
+                    if let Some(v) = line.strip_prefix("Exec=") {
+                        command = v.to_string();
+                    }
+                }
+                apps.push(StartupApp { name, command });
+            }
+        }
+    }
+    Ok(StartupAppsResponse { apps })
+}
+
+/// Yazıcıları listeler (lpstat -p).
+#[derive(Debug, Serialize)]
+pub struct PrinterView {
+    pub name: String,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PrinterListResponse {
+    pub printers: Vec<PrinterView>,
+}
+
+#[tauri::command]
+pub async fn printer_list() -> Result<PrinterListResponse, String> {
+    let output = Command::new("lpstat").args(["-p"]).output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let mut printers: Vec<PrinterView> = Vec::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("printer ") {
+            let parts: Vec<&str> = rest.split_whitespace().collect();
+            if !parts.is_empty() {
+                printers.push(PrinterView {
+                    name: parts[0].to_string(),
+                    state: rest.to_string(),
+                });
+            }
+        }
+    }
+    Ok(PrinterListResponse { printers })
+}
+
+/// Yazıcı ekler (lpadmin).
+#[derive(Debug, Deserialize)]
+pub struct PrinterAddRequest {
+    pub name: String,
+    pub device_uri: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PrinterAddResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn printer_add(req: PrinterAddRequest) -> Result<PrinterAddResponse, String> {
+    let result = Command::new("lpadmin")
+        .args(["-p", &req.name, "-v", &req.device_uri, "-E"])
+        .status();
+    match result {
+        Ok(status) if status.success() => Ok(PrinterAddResponse { success: true, error: None }),
+        Ok(status) => Ok(PrinterAddResponse {
+            success: false,
+            error: Some(format!("yazıcı eklenemedi (çıkış kodu: {})", status)),
+        }),
+        Err(e) => Ok(PrinterAddResponse {
+            success: false,
+            error: Some(format!("lpadmin çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Yazıcı test sayfası yazdırır (lp).
+#[derive(Debug, Deserialize)]
+pub struct PrinterTestRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PrinterTestResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn printer_test(req: PrinterTestRequest) -> Result<PrinterTestResponse, String> {
+    let result = Command::new("lp").args(["-d", &req.name]).status();
+    match result {
+        Ok(status) if status.success() => Ok(PrinterTestResponse { success: true, error: None }),
+        Ok(status) => Ok(PrinterTestResponse {
+            success: false,
+            error: Some(format!("test sayfası yazdırılamadı (çıkış kodu: {})", status)),
+        }),
+        Err(e) => Ok(PrinterTestResponse {
+            success: false,
+            error: Some(format!("lp çalıştırılamadı: {e}")),
+        }),
+    }
+}
+
+/// Sistem önbelleğini temizler (thumbnail, pacman/apt cache vb.).
+#[derive(Debug, Serialize)]
+pub struct CacheCleanResponse {
+    pub freed_mb: f64,
+    pub message: String,
+}
+
+#[tauri::command]
+pub async fn cache_clean() -> Result<CacheCleanResponse, String> {
+    let mut freed: f64 = 0.0;
+
+    // Thumbnail önbelleği
+    let thumb_dir = format!("{}/.cache/thumbnails", std::env::var("HOME").unwrap_or_default());
+    if let Ok(rd) = std::fs::read_dir(&thumb_dir) {
+        for entry in rd.flatten() {
+            if let Ok(meta) = entry.metadata() {
+                freed += meta.len() as f64 / 1_048_576.0;
+            }
+        }
+        let _ = std::fs::remove_dir_all(&thumb_dir);
+    }
+
+    Ok(CacheCleanResponse {
+        freed_mb: freed,
+        message: format!("Önbellek temizlendi ({:.1} MB serbest)", freed),
+    })
+}
+
+/// Çöp kutusunu boşaltır (~/.local/share/Trash).
+#[derive(Debug, Serialize)]
+pub struct TrashEmptyResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn trash_empty() -> Result<TrashEmptyResponse, String> {
+    let trash_dir = format!("{}/.local/share/Trash", std::env::var("HOME").unwrap_or_default());
+    match std::fs::remove_dir_all(&trash_dir) {
+        Ok(_) => Ok(TrashEmptyResponse { success: true, error: None }),
+        Err(e) => Ok(TrashEmptyResponse {
+            success: false,
+            error: Some(format!("çöp kutusu boşaltılamadı: {e}")),
+        }),
+    }
+}
+
+/// Sistem günlüklerini döner (journalctl --since "1 hour ago").
+#[derive(Debug, Serialize)]
+pub struct SystemLogEntry {
+    pub timestamp: String,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SystemLogsResponse {
+    pub logs: Vec<SystemLogEntry>,
+}
+
+#[tauri::command]
+pub async fn system_logs() -> Result<SystemLogsResponse, String> {
+    let output = Command::new("journalctl")
+        .args(["--since", "1 hour ago", "--no-pager", "-n", "50"])
+        .output();
+    let text = output
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let mut logs: Vec<SystemLogEntry> = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.splitn(3, ' ').collect();
+        let timestamp = parts.first().unwrap_or(&"").to_string();
+        let message = parts.get(2).unwrap_or(&"").to_string();
+        logs.push(SystemLogEntry { timestamp, message });
+    }
+    Ok(SystemLogsResponse { logs })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -21,6 +21,25 @@ import {
   wifiToggle,
   notify,
   systemUpdates,
+  wifiNetworks,
+  bluetoothStatus,
+  bluetoothToggle,
+  bluetoothDevices,
+  audioSinks,
+  audioSources,
+  displayResolutions,
+  displayOrientations,
+  screenLockTimeout,
+  setScreenLockTimeout,
+  userList,
+  firewallStatus,
+  firewallToggle,
+  serviceList,
+  startupApps,
+  printerList,
+  cacheClean,
+  trashEmpty,
+  systemLogs,
   type InstallResult,
   type SystemInfo,
 } from "../lib/api";
@@ -45,6 +64,10 @@ import {
   WifiIcon,
   NotificationIcon,
   UpdateIcon,
+  SpeakerIcon,
+  UserIcon,
+  FirewallIcon,
+  PrinterIcon,
   AlertIcon,
   CheckIcon,
   XIcon,
@@ -1139,6 +1162,224 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
           ) : updatesLoaded && (
             <p className="text-xs text-emerald-400">Güncelleme yok — sistem güncel</p>
           )}
+        </section>
+
+        {/* ==================== v0.4.4: 30 Yeni Özellik ==================== */}
+
+        {/* 1. WiFi & Bluetooth */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <WifiIcon className="h-4 w-4 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">WiFi &amp; Bluetooth</h3>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => void bluetoothStatus()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Bluetooth Durumu
+              </button>
+              <button
+                type="button"
+                onClick={() => void bluetoothToggle({ enable: true })}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Bluetooth Aç
+              </button>
+            </div>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => void bluetoothDevices()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                BT Cihazları
+              </button>
+              <button
+                type="button"
+                onClick={() => void wifiNetworks()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                WiFi Ağları
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. Ses & Ekran */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <SpeakerIcon className="h-4 w-4 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">Ses &amp; Ekran</h3>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => void audioSinks()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Ses Çıkışları
+              </button>
+              <button
+                type="button"
+                onClick={() => void audioSources()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Mikrofonlar
+              </button>
+            </div>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => void displayResolutions()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Çözünürlükler
+              </button>
+              <button
+                type="button"
+                onClick={() => void displayOrientations()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Ekran Yönleri
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* 3. Kullanıcı & Ekran Kilidi */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <UserIcon className="h-4 w-4 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">Kullanıcı &amp; Kilit</h3>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => void userList()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Kullanıcı Listesi
+              </button>
+              <button
+                type="button"
+                onClick={() => void screenLockTimeout()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Kilit Süresi
+              </button>
+            </div>
+            <div className="space-y-2">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Yeni kullanıcı"
+                  className="flex-1 rounded-lg border border-white/[0.1] bg-ink-850 px-2.5 py-2 font-mono text-sm text-slate-200 focus:border-amber-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10"
+                >
+                  Ekle
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => void setScreenLockTimeout({ seconds: 300 })}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Kilit 5 dakika
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* 4. Firewall & Servis */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <FirewallIcon className="h-4 w-4 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">Firewall &amp; Servis</h3>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => void firewallStatus()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Firewall Durumu
+              </button>
+              <button
+                type="button"
+                onClick={() => void serviceList()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Çalışan Servisler
+              </button>
+            </div>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => void firewallToggle({ enable: true })}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Firewall Aç
+              </button>
+              <button
+                type="button"
+                onClick={() => void startupApps()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Başlangıç Uyg.
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* 5. Yazıcı & Sistem */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <PrinterIcon className="h-4 w-4 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">Yazıcı &amp; Sistem</h3>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => void printerList()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Yazıcılar
+              </button>
+              <button
+                type="button"
+                onClick={() => void cacheClean()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Önbellek Temizle
+              </button>
+            </div>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => void trashEmpty()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Çöp Boşalt
+              </button>
+              <button
+                type="button"
+                onClick={() => void systemLogs()}
+                className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 w-full"
+              >
+                Sistem Günlükleri
+              </button>
+            </div>
+          </div>
         </section>
       </div>
     </div>
