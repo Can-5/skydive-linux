@@ -28,33 +28,83 @@ fn write_kwin_island_rule(center_x: i32) {
     let path = PathBuf::from(home).join(".config/kwinrulesrc");
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
 
-    // Eski "SkyDive Dynamic Island" grubunu çıkar (idempotent).
-    let mut kept: Vec<String> = Vec::new();
-    let mut skip = false;
+    // Eski "SkyDive Dynamic Island" grubunu çıkar (idempotent). KWin
+    // (Plasma 6) formatı: sayısal grup id'leri + [General] Order;
+    // eşleştirme anahtarları `titlematch`/`wmclassmatch` (titlerule YOK —
+    // yanlış anahtar başlık koşulunu yok sayıp kuralın ana pencereye de
+    // uygulanmasına yol açar, o yüzden yalnızca başlık ile eşleştiriyoruz).
+    let mut sections: Vec<(String, Vec<String>)> = Vec::new();
+    let mut current: Option<(String, Vec<String>)> = None;
     for line in existing.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            skip = false;
+            if let Some(sec) = current.take() {
+                sections.push(sec);
+            }
+            current = Some((trimmed[1..trimmed.len() - 1].to_string(), Vec::new()));
+        } else if let Some((_, lines)) = current.as_mut() {
+            lines.push(line.to_string());
         }
-        if trimmed == "Description=SkyDive Dynamic Island" {
-            skip = true;
-            continue;
-        }
-        if !skip {
-            kept.push(line.to_string());
-        }
+    }
+    if let Some(sec) = current.take() {
+        sections.push(sec);
     }
 
+    let mut old_id: Option<String> = None;
+    sections.retain(|(id, lines)| {
+        let is_ours = lines.iter().any(|l| l.trim() == "Description=SkyDive Dynamic Island");
+        if is_ours {
+            old_id = Some(id.clone());
+        }
+        !is_ours
+    });
+
+    let next_id = sections
+        .iter()
+        .filter_map(|(id, _)| id.parse::<u32>().ok())
+        .max()
+        .map(|m| m + 1)
+        .unwrap_or(1);
+
+    // [General] Order listesini güncelle: eski id'yi çıkar, yeniyi ekle.
+    for (id, lines) in sections.iter_mut() {
+        if id == "General" {
+            let mut order: Vec<String> = lines
+                .iter()
+                .find_map(|l| l.trim().strip_prefix("Order="))
+                .map(|v| v.split(',').map(|s| s.trim().to_string()).collect())
+                .unwrap_or_default();
+            if let Some(old) = &old_id {
+                order.retain(|o| o != old);
+            }
+            order.push(next_id.to_string());
+            *lines = vec![format!("Order={}", order.join(","))];
+        }
+    }
+    if !sections.iter().any(|(id, _)| id == "General") {
+        sections.push(("General".to_string(), vec![format!("Order={next_id}")]));
+    }
+
+    // NOT: Plasma 6'da özellik adları camelCase (keepAbove, allDesktops,
+    // skipTaskbar, skipSwitcher); eski küçük harfli adlar yok sayılıyor.
+    // Rule anahtarları "<ad>rule" biçiminde dinamik kurulduğu için her iki
+    // yazımı da ekliyoruz (bilinmeyen anahtarlar zararsız).
     let rule = format!(
-        "[{}]\nDescription=SkyDive Dynamic Island\ntype=1\nwindowtypes=1\ntitle=Dynamic Island\ntitlerule=2\nwmclass=skydive-core\nwmclassrule=1\nposition={},0\npositionrule=2\nsize=560,170\nsizerule=2\nkeepabove=true\nkeepaboverule=2\nalldesktops=true\nalldesktopsrule=2\nskiptaskbar=true\nskiptaskbarrule=2\nskipswitcher=true\nskipswitcherrule=2\n",
-        uuid::Uuid::new_v4(),
+        "Description=SkyDive Dynamic Island\ntitle=Dynamic Island\ntitlematch=1\nposition={},0\npositionrule=2\nsize=560,170\nsizerule=2\nkeepAbove=true\nkeepAboveRule=2\nkeepaboverule=2\nallDesktops=true\nallDesktopsRule=2\nalldesktopsrule=2\nskipTaskbar=true\nskipTaskbarRule=2\nskiptaskbarrule=2\nskipSwitcher=true\nskipSwitcherRule=2\nskipswitcherrule=2",
         center_x
     );
+    sections.push((next_id.to_string(), rule.lines().map(|s| s.to_string()).collect()));
+
+    let mut kept: Vec<String> = Vec::new();
+    for (id, lines) in &sections {
+        kept.push(format!("[{id}]"));
+        kept.extend(lines.iter().cloned());
+        kept.push(String::new());
+    }
     let mut out = kept.join("\n");
-    if !out.is_empty() && !out.ends_with('\n') {
+    if !out.ends_with('\n') {
         out.push('\n');
     }
-    out.push_str(&rule);
 
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -77,6 +127,77 @@ fn write_kwin_island_rule(center_x: i32) {
             .stderr(std::process::Stdio::null())
             .status();
     }
+}
+
+/// KWin scripti ile Dynamic Island penceresini her zaman üstte + tüm
+/// masaüstlerinde yapar. kwinrulesrc'taki keepAbove anahtarı Plasma 6'da
+/// uygulanmadığı için (konum çalışıyor, keepAbove çalışmıyordu) script
+/// yolu kullanılır: yalnızca başlığı "Dynamic Island" olan pencereye
+/// dokunur, diğer pencereler etkilenmez. KDE değilse sessizce geçer.
+fn install_kwin_island_script(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("skydive-island"));
+    let _ = std::fs::create_dir_all(&dir);
+    let script_path = dir.join("dynamic-island.kwin.js");
+    let script = r#"
+function applyIsland(w) {
+    try {
+        if (w.caption === "Dynamic Island") {
+            w.keepAbove = true;
+            w.onAllDesktops = true;
+        }
+    } catch (e) {}
+}
+var wins = workspace.windowList();
+for (var i = 0; i < wins.length; i++) applyIsland(wins[i]);
+workspace.windowCreated.connect(function(w) { applyIsland(w); });
+"#;
+    if std::fs::write(&script_path, script).is_err() {
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        // Kısa bekleme: pencere haritalandıktan sonra script yükle.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let _ = handle;
+        let load = std::process::Command::new("gdbus")
+            .args([
+                "call",
+                "--session",
+                "--dest",
+                "org.kde.KWin",
+                "--object-path",
+                "/Scripting",
+                "--method",
+                "org.kde.kwin.Scripting.loadScript",
+                &script_path.to_string_lossy(),
+                "skydive-island",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        if load.is_ok() {
+            let _ = std::process::Command::new("gdbus")
+                .args([
+                    "call",
+                    "--session",
+                    "--dest",
+                    "org.kde.KWin",
+                    "--object-path",
+                    "/Scripting",
+                    "--method",
+                    "org.kde.kwin.Scripting.start",
+                ])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -240,6 +361,7 @@ pub fn run() {
             .visible(false)
             .inner_size(560.0, 170.0)
             .build()?;
+            install_kwin_island_script(&app.app_handle().clone());
             let island_handle = app.app_handle().clone();
             tauri::async_runtime::spawn(async move {
                 for _ in 0..6 {
