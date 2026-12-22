@@ -76,3 +76,4 @@ Note: `src-tauri/gen/android/` and `target/` build artifacts in the working tree
 ## License
 
 No license file (`LICENSE`) exists in this repository.
+# trigger
