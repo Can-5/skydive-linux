@@ -18,6 +18,8 @@ url = "2"
 futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 lazy_static = "1.4"
+libloading = "0.8"
+base64 = "0.22"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

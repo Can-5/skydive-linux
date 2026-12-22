@@ -4,6 +4,7 @@ import LiveActivityPanel from "./components/LiveActivityPanel";
 import SettingsPanel from "./components/SettingsPanel";
 import FilesPanel from "./components/FilesPanel";
 import PCControlPanel from "./components/PCControlPanel";
+import PluginPanel from "./components/PluginPanel";
 import {
   ActivityIcon,
   AlertIcon,
@@ -13,6 +14,7 @@ import {
   FolderIcon,
   GearIcon,
   HelpIcon,
+  PlugIcon,
   SpinnerIcon,
   TerminalIcon,
   XIcon,
@@ -65,6 +67,7 @@ function App() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [pcControlOpen, setPcControlOpen] = useState(false);
   const [islandVisible, setIslandVisible] = useState(false);
+  const [pluginOpen, setPluginOpen] = useState(false);
   const [toasts, setToasts] = useState<
     Array<{ id: string; message: string; kind: "info" | "error" }>
   >([]);
@@ -218,6 +221,7 @@ function App() {
         setGuideOpen(false);
         setFilesOpen(false);
         setPcControlOpen(false);
+        setPluginOpen(false);
         return;
       }
       const mod = e.ctrlKey || e.metaKey;
@@ -371,6 +375,16 @@ function App() {
             className="icon-btn"
           >
             <ActivityIcon className="h-[18px] w-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPluginOpen(true)}
+            aria-label="Eklenti Yönetimi"
+            title="Eklenti Yönetimi (Rust .so + JS eklentilerini kur/yönet)"
+            className="icon-btn"
+          >
+            <PlugIcon className="h-[18px] w-[18px]" />
           </button>
 
           <button
@@ -664,6 +678,11 @@ function App() {
       {/* PC Kontrol */}
       {pcControlOpen && (
         <PCControlPanel onClose={() => setPcControlOpen(false)} />
+      )}
+
+      {/* Plugin Paneli */}
+      {pluginOpen && (
+        <PluginPanel onClose={() => setPluginOpen(false)} />
       )}
 
       {/* Settings modal */}

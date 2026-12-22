@@ -5,6 +5,7 @@ use tauri::{Emitter, Manager, WebviewWindowBuilder, WebviewUrl};
 mod commands;
 mod isolated_agent;
 mod permission;
+mod plugins;
 mod settings;
 mod sidecar_ws;
 
@@ -12,6 +13,7 @@ use commands::*;
 use isolated_agent::toggle_isolated_mode;
 use isolated_agent::IsolatedAgentState;
 use permission::PermissionManager;
+use plugins::*;
 use settings::ModelSettingsState;
 use sidecar_ws::{SidecarResponse, SidecarWsBridge};
 
@@ -286,6 +288,12 @@ pub fn run() {
             browser_navigate,
             browser_get_content,
             get_system_summary,
+            // v0.5.1: Plugin/Extension Sistemi
+            plugin_list,
+            plugin_enable,
+            plugin_install,
+            plugin_uninstall,
+            plugin_reload,
         ])
         .setup(|app| {
             let window = app.get_webview_window("main").unwrap();

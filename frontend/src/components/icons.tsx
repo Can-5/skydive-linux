@@ -486,3 +486,14 @@ export function LogIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+export function PlugIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M6.3 14.7A2.4 2.4 0 0 1 4.5 13H4A2 2 0 0 1 2 11V5a2 2 0 0 1 2-2h2" />
+      <path d="M17.7 14.7A2.4 2.4 0 0 0 19.5 13H20a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-2" />
+      <path d="M9 13V9a2 2 0 0 1 6 0v4" />
+      <path d="M9 17h6" />
+    </svg>
+  );
+}

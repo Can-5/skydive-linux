@@ -1169,3 +1169,62 @@ export interface BrowserContentResponse {
 export async function browserGetContent(): Promise<BrowserContentResponse> {
   return invoke<BrowserContentResponse>("browser_get_content");
 }
+
+// ---------------------------------------------------------------------------
+// v0.5.1: Plugin/Extension Sistemi
+// ---------------------------------------------------------------------------
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  entrypointRust?: string;
+  entrypointJs?: string;
+  permissions: string[];
+  minAppVersion?: string;
+  homepage?: string;
+  repository?: string;
+}
+
+export interface LoadedPlugin {
+  manifest: PluginManifest;
+  enabled: boolean;
+  loadedAt: number;
+  rustLoaded: boolean;
+  jsLoaded: boolean;
+  error?: string;
+}
+
+export interface PluginActionResponse {
+  success: boolean;
+  error?: string;
+}
+
+export interface InstallPluginRequest {
+  manifest: PluginManifest;
+  rustLibBase64?: string;
+  jsFileBase64?: string;
+  jsFilename?: string;
+}
+
+export async function pluginList(): Promise<LoadedPlugin[]> {
+  return invoke<LoadedPlugin[]>("plugin_list");
+}
+
+export async function pluginEnable(pluginId: string, enable: boolean): Promise<PluginActionResponse> {
+  return invoke<PluginActionResponse>("plugin_enable", { pluginId, enable });
+}
+
+export async function pluginInstall(req: InstallPluginRequest): Promise<PluginActionResponse> {
+  return invoke<PluginActionResponse>("plugin_install", { req });
+}
+
+export async function pluginUninstall(pluginId: string): Promise<PluginActionResponse> {
+  return invoke<PluginActionResponse>("plugin_uninstall", { pluginId });
+}
+
+export async function pluginReload(pluginId: string): Promise<PluginActionResponse> {
+  return invoke<PluginActionResponse>("plugin_reload", { pluginId });
+}
