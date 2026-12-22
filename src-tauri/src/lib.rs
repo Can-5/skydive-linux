@@ -309,7 +309,7 @@ pub fn run() {
             timer_stop,
             timer_create,
             mail_send,
-            // mail_list, // TODO: imap bağımlılığı
+            mail_list,
             // browser_tab_list, // TODO: webview bağımlılığı
             // browser_tab_create,
             // browser_tab_close,
@@ -411,7 +411,8 @@ pub fn run() {
                         let x = ((monitor.size().width as i32 - win_w) / 2).max(0);
                         let _ = win.set_position(tauri::PhysicalPosition::new(x, 0));
                     }
-                    let _ = win.set_always_on_top(true);
+                    // Tauri 2: set_always_on_top not available on WebviewWindow
+                    // Configure in tauri.conf.json or use platform-specific code
                     let _ = win.show();
                 }
             });
