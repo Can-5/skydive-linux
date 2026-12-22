@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { CheckIcon, GearIcon, LinkIcon, SpinnerIcon, XIcon } from "./icons";
 import {
+  botStart,
+  botStatus,
+  botStop,
   getModelSettings,
   saveModelSettings,
   testModelConnection,
@@ -111,6 +114,60 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<TestConnectionResult | null>(null);
+  const [botRunning, setBotRunning] = useState<boolean | null>(null);
+  const [botBusy, setBotBusy] = useState(false);
+  const [botMsg, setBotMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    botStatus()
+      .then((s) => {
+        if (!cancelled) setBotRunning(s.running);
+      })
+      .catch(() => {
+        if (!cancelled) setBotRunning(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleBotStart = async () => {
+    setBotBusy(true);
+    setBotMsg(null);
+    try {
+      const res = await botStart();
+      setBotRunning(res.running);
+      setBotMsg(
+        res.success
+          ? "Bot başlatıldı (sidecar arka planda çalışıyor)."
+          : `Başlatılamadı: ${res.error ?? "bilinmeyen hata"}`
+      );
+    } catch (err) {
+      setBotRunning(false);
+      setBotMsg(`Başlatılamadı: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBotBusy(false);
+    }
+  };
+
+  const handleBotStop = async () => {
+    setBotBusy(true);
+    setBotMsg(null);
+    try {
+      const res = await botStop();
+      setBotRunning(res.running);
+      setBotMsg(
+        res.success
+          ? "Bot durduruldu."
+          : `Durdurulamadı: ${res.error ?? "bilinmeyen hata"}`
+      );
+    } catch (err) {
+      setBotMsg(`Durdurulamadı: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBotBusy(false);
+    }
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -267,19 +324,22 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
 
             <div>
               <label htmlFor="sp-base-url" className="field-label">
-                Base URL
+                Base URL <span className="text-slate-500">(isteğe bağlı)</span>
               </label>
               <input
                 id="sp-base-url"
                 type="url"
                 className="field-input font-mono text-xs"
-                placeholder="https://api.openai.com/v1"
+                placeholder="Boş bırakırsan yerel Ollama: http://127.0.0.1:11434/v1"
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
                 disabled={busy}
                 autoComplete="off"
                 spellCheck={false}
               />
+              <p className="mt-1.5 text-xs text-slate-500">
+                Boş bırakırsan PC'ndeki Ollama (127.0.0.1:11434) varsayılan olarak kullanılır; yalnızca model adını yazman yeterli.
+              </p>
             </div>
 
             <div>
@@ -491,6 +551,57 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
             {loading && (
               <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-slate-600">
                 Kayıtlı ayarlar yükleniyor…
+              </p>
+            )}
+          </section>
+
+          {/* Bot (Python sidecar) */}
+          <section className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
+            <p className="eyebrow">Bot (Python sidecar)</p>
+            <p className="mt-2 text-xs leading-relaxed text-slate-400">
+              Bot; ekran yakalama, fare/klavye ve ileri masaüstü aksiyonları için
+              çalışan Python sidecar'dır. Uygulama açılışında otomatik başlar;
+              buradan elle de başlatıp durdurabilirsin.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    botRunning === null
+                      ? "bg-slate-600"
+                      : botRunning
+                        ? "bg-emerald-400"
+                        : "bg-red-400"
+                  }`}
+                />
+                {botRunning === null
+                  ? "Durum bilinmiyor"
+                  : botRunning
+                    ? "Bot çalışıyor"
+                    : "Bot çalışmıyor"}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleBotStart()}
+                disabled={botBusy || botRunning === true}
+                className="btn-signal"
+              >
+                {botBusy ? <SpinnerIcon className="h-4 w-4" /> : <CheckIcon className="h-4 w-4" />}
+                Botu Başlat
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleBotStop()}
+                disabled={botBusy || botRunning === false}
+                className="btn-ghost"
+              >
+                {botBusy ? <SpinnerIcon className="h-4 w-4" /> : <XIcon className="h-4 w-4" />}
+                Botu Durdur
+              </button>
+            </div>
+            {botMsg && (
+              <p role="status" className="mt-2.5 text-xs text-slate-300">
+                {botMsg}
               </p>
             )}
           </section>

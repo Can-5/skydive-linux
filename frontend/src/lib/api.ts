@@ -1024,3 +1024,57 @@ export interface SystemLogsResponse {
 export async function systemLogs(): Promise<SystemLogsResponse> {
   return invoke<SystemLogsResponse>("system_logs");
 }
+
+// ---------------------------------------------------------------------------
+// v0.5.0: bot (sidecar) yaşam döngüsü + grup sohbeti
+// ---------------------------------------------------------------------------
+
+/** Base URL boş bırakılırsa Rust tarafında kullanılan varsayılan yerel Ollama. */
+export const DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
+
+export interface BotStatusResponse {
+  running: boolean;
+}
+
+export interface BotActionResponse {
+  success: boolean;
+  running: boolean;
+  error?: string;
+}
+
+/** Python sidecar botunu başlatır (zaten çalışıyorsa dokunmaz). */
+export async function botStart(): Promise<BotActionResponse> {
+  return invoke<BotActionResponse>("bot_start");
+}
+
+/** Bu uygulama tarafından başlatılmış botu durdurur. */
+export async function botStop(): Promise<BotActionResponse> {
+  return invoke<BotActionResponse>("bot_stop");
+}
+
+/** Botun (sidecar) çalışıp çalışmadığını döner. */
+export async function botStatus(): Promise<BotStatusResponse> {
+  return invoke<BotStatusResponse>("bot_status");
+}
+
+export interface ChatWithRequest {
+  /** Boş bırakılırsa varsayılan yerel Ollama (127.0.0.1:11434/v1) kullanılır. */
+  baseUrl?: string;
+  model: string;
+  apiKey?: string;
+  message: string;
+  systemPrompt?: string;
+}
+
+/** Tek bir OpenAI-uyumlu endpoint'e tek seferlik mesaj gönderir (grup sohbeti üyesi). */
+export async function chatWith(req: ChatWithRequest): Promise<string> {
+  return invoke<string>("chat_with", {
+    req: {
+      baseUrl: req.baseUrl ?? null,
+      model: req.model,
+      apiKey: req.apiKey ?? null,
+      message: req.message,
+      systemPrompt: req.systemPrompt ?? null,
+    },
+  });
+}

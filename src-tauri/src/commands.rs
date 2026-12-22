@@ -6,7 +6,7 @@ use std::time::Duration;
 use tauri::{Emitter, State};
 
 use crate::permission::{PermissionLevel, PermissionManager};
-use crate::settings::{normalize_base_url, AppSettings, ModelSettingsState, ModelSettingsView};
+use crate::settings::{normalize_base_url, AppSettings, ModelSettingsState, ModelSettingsView, DEFAULT_BASE_URL};
 use crate::sidecar_ws::{SidecarMessage, SidecarWsBridge};
 
 /// Request from frontend to execute an action.
@@ -214,13 +214,12 @@ pub async fn test_model_connection(
         Some(k) => k.to_string(),
         None => stored.api_key.clone(),
     };
-    if base.is_empty() {
-        return Ok(TestConnectionResponse {
-            ok: false,
-            message: "Base URL boş — önce bir sağlayıcı seç veya URL gir.".to_string(),
-            models: vec![],
-        });
-    }
+    // Base URL boş bırakıldıysa varsayılan yerel Ollama kullanılır.
+    let base = if base.is_empty() {
+        DEFAULT_BASE_URL.to_string()
+    } else {
+        base
+    };
     if !base.starts_with("http://") && !base.starts_with("https://") {
         return Ok(TestConnectionResponse {
             ok: false,
@@ -329,7 +328,7 @@ async fn model_chat_stream(
 
     let url = format!(
         "{}/chat/completions",
-        normalize_base_url(&settings.base_url)
+        settings.effective_base_url()
     );
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(120))
@@ -2638,6 +2637,218 @@ pub async fn system_logs() -> Result<SystemLogsResponse, String> {
         logs.push(SystemLogEntry { timestamp, message });
     }
     Ok(SystemLogsResponse { logs })
+}
+
+// ---------------------------------------------------------------------------
+// v0.5.0: Grup sohbeti için generic chat + bot (sidecar) başlat/durdur
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct ChatWithRequest {
+    pub base_url: Option<String>,
+    pub model: String,
+    pub api_key: Option<String>,
+    pub message: String,
+    pub system_prompt: Option<String>,
+}
+
+/// Tek bir OpenAI-uyumlu endpoint'e stream'siz tek seferlik istek atar.
+/// Grup sohbetindeki her üye için frontend bunu ayrı çağırır. Base URL
+/// boşsa varsayılan yerel Ollama kullanılır.
+#[tauri::command]
+pub async fn chat_with(req: ChatWithRequest) -> Result<String, String> {
+    let base_raw = req.base_url.as_deref().unwrap_or("").trim();
+    let base = if base_raw.is_empty() {
+        DEFAULT_BASE_URL.to_string()
+    } else {
+        normalize_base_url(base_raw)
+    };
+    if req.model.trim().is_empty() {
+        return Err("Model adı boş olamaz".to_string());
+    }
+    let url = format!("{base}/chat/completions");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| format!("HTTP istemcisi kurulamadı: {e}"))?;
+    let system = req
+        .system_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Sen SkyDive Linux masaüstü ajansın. Kısa, net ve faydalı cevaplar ver. Kullanıcı Türkçe yazıyorsa Türkçe cevap ver.");
+    let mut request = client.post(&url).json(&serde_json::json!({
+        "model": req.model.trim(),
+        "stream": false,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": req.message}
+        ]
+    }));
+    if let Some(k) = req.api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        request = request.bearer_auth(k);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("İstek başarısız ({url}): {e}"))?;
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("HTTP {status}: {}", snippet(&body, 300)));
+    }
+    let v: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| format!("Cevap JSON okunamadı: {e}"))?;
+    v.get("choices")
+        .and_then(|c| c.as_array())
+        .and_then(|a| a.first())
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .map(|s| s.to_string())
+        .ok_or_else(|| format!("Cevap çözümlenemedi: {}", snippet(&body, 300)))
+}
+
+// --- Bot (Python sidecar) yaşam döngüsü ---
+
+static BOT_CHILD: std::sync::OnceLock<std::sync::Mutex<Option<std::process::Child>>> =
+    std::sync::OnceLock::new();
+
+fn bot_child_slot() -> &'static std::sync::Mutex<Option<std::process::Child>> {
+    BOT_CHILD.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Sidecar main.py konumunu bulur: env override, bundle resource,
+/// exe'ye göre ../../sidecar (dev), çalışma dizini.
+pub fn find_sidecar_main(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(p) = std::env::var("SKYDIVE_SIDECAR") {
+        if !p.is_empty() {
+            candidates.push(PathBuf::from(p));
+        }
+    }
+    if let Ok(res) = app.path().resource_dir() {
+        candidates.push(res.join("sidecar").join("main.py"));
+        candidates.push(res.join("main.py"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("../../sidecar/main.py"));
+            candidates.push(dir.join("../sidecar/main.py"));
+            candidates.push(dir.join("sidecar/main.py"));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("sidecar/main.py"));
+    }
+    candidates.push(PathBuf::from("/usr/share/skydive/sidecar/main.py"));
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Sidecar çalışıyor mu? (spawn edilmiş çocuk yaşıyorsa ya da WS bağlıysa)
+pub fn bot_is_running() -> bool {
+    if let Ok(mut guard) = bot_child_slot().lock() {
+        if let Some(child) = guard.as_mut() {
+            match child.try_wait() {
+                Ok(Some(_status)) => {
+                    *guard = None;
+                    return false;
+                }
+                Ok(None) => return true,
+                Err(_) => {
+                    *guard = None;
+                    return false;
+                }
+            }
+        }
+    }
+    // Çocuk yok ama haricen başlatılmış sidecar 8765'te dinliyor olabilir.
+    std::net::TcpStream::connect_timeout(
+        &"127.0.0.1:8765".parse().unwrap(),
+        Duration::from_millis(300),
+    )
+    .is_ok()
+}
+
+/// Sidecar'ı (python3 sidecar/main.py) arka planda başlatır. Zaten
+/// çalışıyorsa tekrar başlatmaz. Hata durumunda Err döner.
+pub fn spawn_bot(app: &tauri::AppHandle) -> Result<(), String> {
+    {
+        let mut guard = bot_child_slot().lock().map_err(|_| "bot kilidi zehirlendi".to_string())?;
+        if let Some(child) = guard.as_mut() {
+            match child.try_wait() {
+                Ok(None) => return Ok(()),
+                _ => *guard = None,
+            }
+        }
+    }
+    if std::net::TcpStream::connect_timeout(
+        &"127.0.0.1:8765".parse().unwrap(),
+        Duration::from_millis(300),
+    )
+    .is_ok()
+    {
+        return Ok(()); // haricen çalışan sidecar var
+    }
+    let main_py = find_sidecar_main(app).ok_or_else(|| {
+        "sidecar/main.py bulunamadı (SKYDIVE_SIDECAR ortam değişkenini işaret edebilirsin)".to_string()
+    })?;
+    let dir = main_py.parent().map(|p| p.to_path_buf());
+    let mut cmd = Command::new("python3");
+    cmd.arg(&main_py);
+    if let Some(d) = dir {
+        cmd.current_dir(d);
+    }
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let child = cmd.spawn().map_err(|e| format!("sidecar başlatılamadı: {e}"))?;
+    let mut guard = bot_child_slot().lock().map_err(|_| "bot kilidi zehirlendi".to_string())?;
+    *guard = Some(child);
+    Ok(())
+}
+
+#[derive(Debug, Serialize)]
+pub struct BotStatusResponse {
+    pub running: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BotActionResponse {
+    pub success: bool,
+    pub running: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn bot_status() -> Result<BotStatusResponse, String> {
+    Ok(BotStatusResponse { running: bot_is_running() })
+}
+
+#[tauri::command]
+pub async fn bot_start(app: tauri::AppHandle) -> Result<BotActionResponse, String> {
+    match spawn_bot(&app) {
+        Ok(()) => Ok(BotActionResponse { success: true, running: bot_is_running(), error: None }),
+        Err(e) => Ok(BotActionResponse { success: false, running: bot_is_running(), error: Some(e) }),
+    }
+}
+
+#[tauri::command]
+pub async fn bot_stop() -> Result<BotActionResponse, String> {
+    let mut stopped = false;
+    if let Ok(mut guard) = bot_child_slot().lock() {
+        if let Some(mut child) = guard.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+            stopped = true;
+        }
+    }
+    Ok(BotActionResponse {
+        success: true,
+        running: bot_is_running(),
+        error: if stopped { None } else { Some("Bu uygulama tarafından başlatılmış bot yok".to_string()) },
+    })
 }
 
 #[cfg(test)]

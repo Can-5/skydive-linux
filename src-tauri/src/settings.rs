@@ -30,6 +30,10 @@ pub fn default_max_tokens() -> u32 {
     1024
 }
 
+/// Base URL boş bırakılırsa kullanılan varsayılan yerel Ollama endpoint'i.
+/// Böylece kullanıcı yalnızca model adını yazarak sağlayıcı ekleyebilir.
+pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:11434/v1";
+
 pub const DEFAULT_SYSTEM_PROMPT: &str =
     "Sen SkyDive Linux masaüstü ajansın. Kısa, net ve faydalı cevaplar ver. Kullanıcı Türkçe yazıyorsa Türkçe cevap ver.";
 
@@ -87,7 +91,11 @@ impl AppSettings {
                 "Base URL http:// veya https:// ile başlamalı: {normalized}"
             ));
         }
-        self.base_url = normalized;
+        self.base_url = if normalized.is_empty() {
+            DEFAULT_BASE_URL.to_string()
+        } else {
+            normalized
+        };
         self.model = model.trim().to_string();
         if let Some(k) = api_key {
             self.api_key = k.trim().to_string();
@@ -126,9 +134,18 @@ impl AppSettings {
         }
     }
 
-    /// A model is usable when both an endpoint and a model name are set.
+    /// Base URL; boşsa varsayılan yerel Ollama endpoint'i kullanılır.
+    pub fn effective_base_url(&self) -> String {
+        if self.base_url.trim().is_empty() {
+            DEFAULT_BASE_URL.to_string()
+        } else {
+            normalize_base_url(&self.base_url)
+        }
+    }
+
+    /// A model is usable when a model name is set (base URL defaults locally).
     pub fn is_model_configured(&self) -> bool {
-        !self.base_url.is_empty() && !self.model.is_empty()
+        !self.model.is_empty()
     }
 
     pub fn load_from(path: &Path) -> Self {
