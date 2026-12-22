@@ -3525,79 +3525,182 @@ pub struct MailSendResponse {
 
 #[tauri::command]
 pub async fn mail_send(req: MailSendRequest) -> Result<MailSendResponse, String> {
-    // Basit SMTP gönderimi (TLS olmadan, yerel test için)
-    use std::net::TcpStream;
-    use std::io::{Write, BufRead, BufReader};
+    use lettre::message::{header::ContentType, Mailbox, Message, MultiPart, SinglePart};
+    use lettre::transport::smtp::authentication::Credentials;
+    use lettre::transport::smtp::AsyncSmtpTransport;
+    use lettre::transport::smtp::client::Tls;
+    use lettre::Tokio1Executor;
+
+    let from: Mailbox = req.config.username.parse().map_err(|e| format!("From: {e}"))?;
+    let to: Vec<Mailbox> = req.to.iter().map(|t| t.parse()).collect::<Result<Vec<_>, _>>().map_err(|e| format!("To: {e}"))?;
     
-    let mut stream = TcpStream::connect(format!("{}:{}", req.config.smtp_host, req.config.smtp_port))
-        .map_err(|e| format!("SMTP bağlantı: {e}"))?;
+    let mut email_builder = Message::builder()
+        .from(from)
+        .subject(req.subject);
     
-    let mut reader = BufReader::new(stream.try_clone().map_err(|e| format!("Clone: {e}"))?);
-    let mut response = String::new();
-    reader.read_line(&mut response).map_err(|e| format!("Read: {e}"))?;
-    if !response.starts_with("220") {
-        return Err(format!("SMTP greeting başarısız: {}", response));
+    for mailbox in to {
+        email_builder = email_builder.to(mailbox);
     }
     
-    let write_cmd = |stream: &mut TcpStream, cmd: &str| -> Result<(), String> {
-        stream.write_all(cmd.as_bytes()).map_err(|e| format!("Write: {e}"))?;
-        stream.write_all(b"\r\n").map_err(|e| format!("Write: {e}"))?;
-        let mut resp = String::new();
-        BufReader::new(stream.try_clone().map_err(|e| format!("Clone: {e}"))?)
-            .read_line(&mut resp).map_err(|e| format!("Read: {e}"))?;
-        if !resp.starts_with("250") && !resp.starts_with("354") && !resp.starts_with("220") {
-            return Err(format!("SMTP cmd '{}' failed: {}", cmd.trim(), resp));
-        }
-        Ok(())
-    };
-    
-    let mut stream = stream;
-    write_cmd(&mut stream, "EHLO localhost")?;
-    write_cmd(&mut stream, &format!("MAIL FROM:<{}>", req.config.username))?;
-    for to_addr in &req.to {
-        write_cmd(&mut stream, &format!("RCPT TO:<{}>", to_addr))?;
-    }
-    write_cmd(&mut stream, "DATA")?;
-    let email_body = format!(
-        "From: {}\r\nTo: {}\r\nSubject: {}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n{}",
-        req.config.username, req.to.join(", "), req.subject, req.body
-    );
-    write_cmd(&mut stream, &email_body)?;
-    write_cmd(&mut stream, ".")?;
-    write_cmd(&mut stream, "QUIT")?;
-    
+    let email = email_builder
+        .multipart(
+            MultiPart::alternative()
+                .singlepart(
+                    SinglePart::builder()
+                        .header(ContentType::TEXT_PLAIN)
+                        .body(req.body.clone()),
+                )
+                .singlepart(
+                    SinglePart::builder()
+                        .header(ContentType::TEXT_HTML)
+                        .body(req.body),
+                ),
+        )
+        .map_err(|e| format!("Mesaj oluşturma: {e}"))?;
+
+    let creds = Credentials::new(req.config.username.clone(), req.config.password.clone());
+    let mailer = AsyncSmtpTransport::<Tokio1Executor>::relay(&req.config.smtp_host)
+        .map_err(|e| format!("SMTP relay: {e}"))?
+        .port(req.config.smtp_port)
+        .credentials(creds)
+        .tls(Tls::None)
+        .build();
+
+    // Use the AsyncTransport trait send method
+    use lettre::AsyncTransport;
+    mailer.send(email).await.map_err(|e| format!("Gönderim: {e}"))?;
     Ok(MailSendResponse { success: true, error: None })
 }
 
-// mail_list ve browser_tab fonksiyonları geçici olarak devre dışı (imap/mail-parser/webview bağımlılıkları)
-// TODO: Bağımlılıklar düzeltildikten sonra yeniden etkinleştir
-/*
 #[tauri::command]
 pub async fn mail_list(req: MailListRequest) -> Result<MailListResponse, String> {
-    // IMAP implementasyonu
-    Ok(MailListResponse { messages: vec![], total: 0 })
+    use imap::ClientBuilder;
+
+    let client = ClientBuilder::new(&req.config.imap_host, req.config.imap_port)
+        .connect()
+        .map_err(|e| format!("IMAP bağlanma: {e}"))?;
+
+    let mut session = client
+        .login(&req.config.username, &req.config.password)
+        .map_err(|e| format!("IMAP login: {:?}", e))?;
+
+    let folder = req.folder.unwrap_or_else(|| "INBOX".to_string());
+    session.select(&folder).map_err(|e| format!("Klasör seç: {:?}", e))?;
+
+    let limit = req.limit.unwrap_or(50);
+    let seq_set = format!("1:{}", limit);
+    let messages = session.fetch(seq_set, "RFC822").map_err(|e| format!("Fetch: {:?}", e))?;
+
+    let mut mails: Vec<MailMessage> = Vec::new();
+    for msg in messages.iter().rev().take(limit as usize) {
+        if let Some(body) = msg.body() {
+            let raw: Vec<u8> = body.to_vec();
+            let parsed = mail_parser::MessageParser::default().parse(&raw);
+            if let Some(p) = parsed {
+                // mail_parser 0.11 API - from/to return Option<&Address>, subject returns Option<&str>
+                // Address doesn't implement Display, use Debug format
+                let from = p.from().map(|a| format!("{:?}", a)).unwrap_or_default();
+                let to = p.to().map(|a| format!("{:?}", a)).unwrap_or_default();
+                let to_vec = if to.is_empty() { Vec::new() } else { vec![to] };
+                mails.push(MailMessage {
+                    uid: msg.uid.unwrap_or(0),
+                    from,
+                    to: to_vec,
+                    subject: p.subject().unwrap_or_default().to_string(),
+                    date: p.date().map(|d| d.to_string()).unwrap_or_default(),
+                    body_text: p.body_text(0).map(|b| b.to_string()).unwrap_or_default(),
+                    body_html: p.body_html(0).map(|b| b.to_string()),
+                    flags: Vec::new(), // flags() method not available in mail_parser 0.11
+                });
+            }
+        }
+    }
+    let total = mails.len() as u32;
+    Ok(MailListResponse { messages: mails, total })
+}
+
+// --- Hızlı erişim: URL aç, İndirilenler, çalışma süresi ---
+
+#[derive(Debug, Serialize)]
+pub struct OpenUrlResponse {
+    pub success: bool,
+    pub error: Option<String>,
 }
 
 #[tauri::command]
-pub async fn browser_tab_list() -> Result<BrowserTabsResponse, String> {
-    Ok(BrowserTabsResponse { tabs: vec![] })
+pub async fn open_url(url: String) -> Result<OpenUrlResponse, String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Ok(OpenUrlResponse { success: false, error: Some("Geçersiz URL (http/https gerekli)".to_string()) });
+    }
+    match std::process::Command::new("xdg-open").arg(&url).spawn() {
+        Ok(_) => Ok(OpenUrlResponse { success: true, error: None }),
+        Err(e) => Ok(OpenUrlResponse { success: false, error: Some(e.to_string()) }),
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct DownloadItem {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub modified_secs: u64,
 }
 
 #[tauri::command]
-pub async fn browser_tab_create(req: BrowserTabCreateRequest, app: tauri::AppHandle) -> Result<BrowserTabCreateResponse, String> {
-    Ok(BrowserTabCreateResponse { success: true, id: Some(uuid::Uuid::new_v4().to_string()), error: None })
+pub async fn list_downloads(limit: Option<usize>) -> Result<Vec<DownloadItem>, String> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let mut dir = std::path::PathBuf::from(&home).join("İndirilenler");
+    if !dir.exists() {
+        dir = std::path::PathBuf::from(&home).join("Downloads");
+    }
+    if !dir.exists() {
+        dir = std::path::PathBuf::from(&home);
+    }
+    let mut items: Vec<DownloadItem> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata() {
+                if meta.is_file() {
+                    let modified_secs = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::SystemTime::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    items.push(DownloadItem {
+                        name: entry.file_name().to_string_lossy().to_string(),
+                        path: entry.path().to_string_lossy().to_string(),
+                        size: meta.len(),
+                        modified_secs,
+                    });
+                }
+            }
+        }
+    }
+    items.sort_by(|a, b| b.modified_secs.cmp(&a.modified_secs));
+    items.truncate(limit.unwrap_or(20));
+    Ok(items)
+}
+
+#[derive(Debug, Serialize)]
+pub struct UptimeInfo {
+    pub uptime_secs: u64,
+    pub uptime_human: String,
 }
 
 #[tauri::command]
-pub async fn browser_tab_close(req: BrowserTabCloseRequest, app: tauri::AppHandle) -> Result<BrowserTabCloseResponse, String> {
-    Ok(BrowserTabCloseResponse { success: true, error: None })
+pub async fn get_uptime() -> Result<UptimeInfo, String> {
+    let raw = std::fs::read_to_string("/proc/uptime").map_err(|e| e.to_string())?;
+    let secs: u64 = raw
+        .split_whitespace()
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .map(|f| f as u64)
+        .unwrap_or(0);
+    let human = format!("{}g {}sa {}dk", secs / 86400, (secs % 86400) / 3600, (secs % 3600) / 60);
+    Ok(UptimeInfo { uptime_secs: secs, uptime_human: human })
 }
 
-#[tauri::command]
-pub async fn browser_tab_focus(req: BrowserTabCloseRequest, app: tauri::AppHandle) -> Result<BrowserTabCloseResponse, String> {
-    Ok(BrowserTabCloseResponse { success: true, error: None })
-}
-*/
 #[cfg(test)]
 mod tests {
     use super::*;

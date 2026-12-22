@@ -497,3 +497,42 @@ export function PlugIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+export function MusicIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M9 18V5l12-2v13" />
+      <circle cx="6" cy="18" r="3" />
+      <circle cx="18" cy="16" r="3" />
+    </svg>
+  );
+}
+
+export function SpotifyIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z" fill="currentColor" />
+      <path d="M9.5 16.7c-.7 1.2-2.1 1.3-2.8.3-1.1-1.6-.8-3.9.7-5.1l1.7-.8c1.1 1.3 1.4 3 .5 4.4l-1.1.8z" fill="currentColor" />
+      <path d="M15.5 14.5c-.6 1.3-2.2 1.4-3 .3-1.1-1.7-.9-4.2.7-5.6l1.8-.8c1.1 1.4 1.3 3.1.5 4.5l-1.1.8z" fill="currentColor" />
+      <path d="M17 12.5c-.5 1.4-2.2 1.6-3.1.4-1.1-1.7-.8-4.1.6-5.5l1.8-.8c1 1.3 1.2 3 .4 4.4l-1.1.8z" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function YouTubeIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <rect x="2" y="2" width="20" height="20" rx="5" fill="currentColor" />
+      <path d="M7 8l10 6-10 6z" fill="#fff" />
+    </svg>
+  );
+}
+
+export function MailIcon({ className }: IconProps) {
+  return (
+    <svg {...base({ className })}>
+      <rect x="2" y="4" width="20" height="16" rx="2" fill="none" stroke="currentColor" strokeWidth="2" />
+      <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" stroke="currentColor" strokeWidth="2" fill="none" />
+    </svg>
+  );
+}

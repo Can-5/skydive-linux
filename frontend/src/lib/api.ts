@@ -1371,13 +1371,71 @@ export async function timerCreate(req: TimerCreateRequest): Promise<TimerCreateR
   return invoke<TimerCreateResponse>("timer_create", { req });
 }
 
-// Mail (SMTP)
+// Mail (SMTP/IMAP)
 export interface MailConfig {
+  imapHost: string;
+  imapPort: number;
   smtpHost: string;
   smtpPort: number;
   username: string;
   password: string;
   useTls: boolean;
+}
+
+export interface MailListRequest {
+  config: MailConfig;
+  folder?: string;
+  limit?: number;
+}
+
+export interface MailMessageItem {
+  uid: number;
+  from: string;
+  to: string[];
+  subject: string;
+  date: string;
+  body_text: string;
+  body_html?: string;
+  flags: string[];
+}
+
+export interface MailListResponse {
+  messages: MailMessageItem[];
+  total: number;
+}
+
+export async function mailList(req: MailListRequest): Promise<MailListResponse> {
+  return invoke<MailListResponse>("mail_list", { req });
+}
+
+// Hızlı erişim
+export interface OpenUrlResponse {
+  success: boolean;
+  error?: string;
+}
+
+export async function openUrl(url: string): Promise<OpenUrlResponse> {
+  return invoke<OpenUrlResponse>("open_url", { url });
+}
+
+export interface DownloadItem {
+  name: string;
+  path: string;
+  size: number;
+  modified_secs: number;
+}
+
+export async function listDownloads(limit = 20): Promise<DownloadItem[]> {
+  return invoke<DownloadItem[]>("list_downloads", { limit });
+}
+
+export interface UptimeInfo {
+  uptime_secs: number;
+  uptime_human: string;
+}
+
+export async function getUptime(): Promise<UptimeInfo> {
+  return invoke<UptimeInfo>("get_uptime");
 }
 
 export interface MailSendRequest {
@@ -1397,8 +1455,7 @@ export async function mailSend(req: MailSendRequest): Promise<MailSendResponse> 
   return invoke<MailSendResponse>("mail_send", { req });
 }
 
-// MailList ve BrowserTab fonksiyonları geçici olarak devre dışı
-// export async function mailList(req: MailListRequest): Promise<MailListResponse> { ... }
+// BrowserTab fonksiyonları geçici olarak devre dışı
 // export async function browserTabList(): Promise<BrowserTabsResponse> { ... }
 // export async function browserTabCreate(req: BrowserTabCreateRequest): Promise<BrowserTabCreateResponse> { ... }
 // export async function browserTabClose(id: string): Promise<BrowserTabCloseResponse> { ... }

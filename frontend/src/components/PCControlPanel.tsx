@@ -40,6 +40,13 @@ import {
   cacheClean,
   trashEmpty,
   systemLogs,
+  mailSend,
+  mailList,
+  openUrl,
+  listDownloads,
+  getUptime,
+  type MailMessageItem,
+  type DownloadItem,
   type InstallResult,
   type SystemInfo,
 } from "../lib/api";
@@ -71,6 +78,12 @@ import {
   AlertIcon,
   CheckIcon,
   XIcon,
+  MailIcon,
+  LinkIcon,
+  DownloadIcon,
+  MusicIcon,
+  SpotifyIcon,
+  YouTubeIcon,
 } from "./icons";
 
 type PowerKind = "shutdown" | "reboot" | "sleep" | "lock";
@@ -181,8 +194,77 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
   const [_mailLoading, _setMailLoading] = useState(false);
   const [_mailSmtpHost, _setMailSmtpHost] = useState("smtp.gmail.com");
   const [_mailSmtpPort, _setMailSmtpPort] = useState(587);
+  const [_mailImapHost, _setMailImapHost] = useState("imap.gmail.com");
+  const [_mailImapPort, _setMailImapPort] = useState(993);
   const [_mailUser, _setMailUser] = useState("");
   const [_mailPass, _setMailPass] = useState("");
+
+  // Mail provider presets - auto-fill SMTP/IMAP settings
+  const MAIL_PROVIDERS = {
+    gmail: {
+      label: "Gmail",
+      smtpHost: "smtp.gmail.com",
+      smtpPort: 587,
+      imapHost: "imap.gmail.com",
+      imapPort: 993,
+    },
+    outlook: {
+      label: "Outlook / Hotmail",
+      smtpHost: "smtp-mail.outlook.com",
+      smtpPort: 587,
+      imapHost: "outlook.office365.com",
+      imapPort: 993,
+    },
+    yahoo: {
+      label: "Yahoo Mail",
+      smtpHost: "smtp.mail.yahoo.com",
+      smtpPort: 465,
+      imapHost: "imap.mail.yahoo.com",
+      imapPort: 993,
+    },
+    protonmail: {
+      label: "ProtonMail (Bridge)",
+      smtpHost: "127.0.0.1",
+      smtpPort: 1025,
+      imapHost: "127.0.0.1",
+      imapPort: 1143,
+    },
+    zoho: {
+      label: "Zoho Mail",
+      smtpHost: "smtp.zoho.com",
+      smtpPort: 587,
+      imapHost: "imap.zoho.com",
+      imapPort: 993,
+    },
+    icloud: {
+      label: "iCloud Mail",
+      smtpHost: "smtp.mail.me.com",
+      smtpPort: 587,
+      imapHost: "imap.mail.me.com",
+      imapPort: 993,
+    },
+    custom: {
+      label: "Özel (Manuel)",
+      smtpHost: "",
+      smtpPort: 587,
+      imapHost: "",
+      imapPort: 993,
+    },
+  } as const;
+
+  type MailProvider = keyof typeof MAIL_PROVIDERS;
+  const [_mailProvider, _setMailProvider] = useState<MailProvider>("gmail");
+
+  const handleMailProviderChange = (provider: MailProvider) => {
+    _setMailProvider(provider);
+    if (provider !== "custom") {
+      const p = MAIL_PROVIDERS[provider];
+      _setMailSmtpHost(p.smtpHost);
+      _setMailSmtpPort(p.smtpPort);
+      _setMailImapHost(p.imapHost);
+      _setMailImapPort(p.imapPort);
+    }
+  };
 
   const showResult = (ok: boolean, message: string) => {
     setLastResult({ ok, message });
@@ -191,6 +273,108 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
     setTimeout(() => {
       if (resultExpires === now + 4000) setLastResult(null);
     }, 4200);
+  };
+
+  /* Gelen kutusu + İndirilenler + Çalışma süresi */
+  const [_inbox, _setInbox] = useState<MailMessageItem[]>([]);
+  const [_inboxLoading, _setInboxLoading] = useState(false);
+  const [_inboxFolder, _setInboxFolder] = useState("INBOX");
+  const [_downloads, _setDownloads] = useState<DownloadItem[]>([]);
+  const [_downloadsLoading, _setDownloadsLoading] = useState(false);
+  const [_uptime, _setUptime] = useState<string | null>(null);
+
+  const handleInboxLoad = async () => {
+    if (!_mailUser.trim() || !_mailPass.trim()) {
+      showResult(false, "Önce yukarıdan kullanıcı ve şifre girin");
+      return;
+    }
+    _setInboxLoading(true);
+    try {
+      const res = await mailList({
+        config: {
+          imapHost: _mailImapHost,
+          imapPort: _mailImapPort,
+          smtpHost: _mailSmtpHost,
+          smtpPort: _mailSmtpPort,
+          username: _mailUser,
+          password: _mailPass,
+          useTls: true,
+        },
+        folder: _inboxFolder || "INBOX",
+        limit: 20,
+      });
+      _setInbox(res.messages);
+      showResult(res.messages.length > 0, res.messages.length > 0 ? `${res.messages.length} e-posta yüklendi` : "Kutu boş");
+    } catch (err) {
+      showResult(false, err instanceof Error ? err.message : "Gelen kutusu hatası");
+    } finally {
+      _setInboxLoading(false);
+    }
+  };
+
+  const handleLoadDownloads = async () => {
+    _setDownloadsLoading(true);
+    try {
+      _setDownloads(await listDownloads(20));
+    } catch (err) {
+      showResult(false, err instanceof Error ? err.message : "İndirilenler hatası");
+    } finally {
+      _setDownloadsLoading(false);
+    }
+  };
+
+  const handleLoadUptime = async () => {
+    try {
+      const u = await getUptime();
+      _setUptime(u.uptime_human);
+    } catch {
+      _setUptime(null);
+    }
+  };
+
+  const handleOpenUrl = async (url: string) => {
+    try {
+      const res = await openUrl(url);
+      if (!res.success) showResult(false, res.error ?? "Bağlantı açılamadı");
+    } catch (err) {
+      showResult(false, err instanceof Error ? err.message : "Bağlantı hatası");
+    }
+  };
+
+  const handleMailSend = async () => {
+    if (!_mailTo.trim() || !_mailSubject.trim() || !_mailBody.trim() || !_mailUser.trim() || !_mailPass.trim()) {
+      showResult(false, "Tüm alanları doldurun (alıcı, konu, içerik, kullanıcı, şifre)");
+      return;
+    }
+    _setMailLoading(true);
+    try {
+      const res = await mailSend({
+        config: {
+          imapHost: _mailImapHost,
+          imapPort: _mailImapPort,
+          smtpHost: _mailSmtpHost,
+          smtpPort: _mailSmtpPort,
+          username: _mailUser,
+          password: _mailPass,
+          useTls: true,
+        },
+        to: _mailTo.split(",").map((s) => s.trim()),
+        subject: _mailSubject,
+        body: _mailBody,
+      });
+      if (res.success) {
+        showResult(true, "E-posta gönderildi");
+        _setMailTo("");
+        _setMailSubject("");
+        _setMailBody("");
+      } else {
+        showResult(false, res.error ?? "Gönderim başarısız");
+      }
+    } catch (err) {
+      showResult(false, err instanceof Error ? err.message : "E-posta hatası");
+    } finally {
+      _setMailLoading(false);
+    }
   };
 
   const loadWifi = async () => {
@@ -1140,6 +1324,115 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
           </div>
         </section>
 
+        {/* Hızlı Erişim: Müzik / Web */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <MusicIcon className="h-4 w-4 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">Hızlı Erişim</h3>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={() => void handleOpenUrl("https://open.spotify.com")}
+              className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 flex items-center justify-center gap-2"
+            >
+              <SpotifyIcon className="h-4 w-4 text-green-400 shrink-0" />
+              <span>Spotify</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleOpenUrl("https://music.youtube.com")}
+              className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 flex items-center justify-center gap-2"
+            >
+              <YouTubeIcon className="h-4 w-4 text-red-400 shrink-0" />
+              <span>YT Music</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleOpenUrl("https://music.apple.com")}
+              className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 flex items-center justify-center gap-2"
+            >
+              <MusicIcon className="h-4 w-4 text-pink-400 shrink-0" />
+              <span>Apple Music</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleOpenUrl("https://mail.google.com")}
+              className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 flex items-center justify-center gap-2"
+            >
+              <MailIcon className="h-4 w-4 text-red-400 shrink-0" />
+              <span>Gmail</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleOpenUrl("https://www.icloud.com/mail")}
+              className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 flex items-center justify-center gap-2"
+            >
+              <MailIcon className="h-4 w-4 text-sky-400 shrink-0" />
+              <span>iCloud Mail</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleOpenUrl("https://www.youtube.com")}
+              className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 flex items-center justify-center gap-2"
+            >
+              <YouTubeIcon className="h-4 w-4 text-red-500 shrink-0" />
+              <span>YouTube</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleOpenUrl("https://github.com")}
+              className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 flex items-center justify-center gap-2"
+            >
+              <LinkIcon className="h-4 w-4 text-slate-300 shrink-0" />
+              <span>GitHub</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleOpenUrl("https://duckduckgo.com")}
+              className="btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 flex items-center justify-center gap-2"
+            >
+              <LinkIcon className="h-4 w-4 text-orange-400 shrink-0" />
+              <span>Arama</span>
+            </button>
+          </div>
+          <p className="mt-2 text-[11px] text-slate-500">
+            Tarayıcıda açılır (xdg-open). Yerel uygulamalar: <code className="font-mono bg-white/5 px-1 rounded">spotify</code>, <code className="font-mono bg-white/5 px-1 rounded">firefox</code> vb. "Uygulama Başlat"tan da açılabilir.
+          </p>
+        </section>
+
+        {/* İndirilenler + Çalışma Süresi */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <DownloadIcon className="h-4 w-4 text-signal shrink-0" />
+              <h3 className="font-bold text-sm tracking-tight text-white">İndirilenler</h3>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => void handleLoadUptime()} className="btn-ghost text-[11px] px-2 py-1 hover:bg-white/10">
+                Süre {_uptime ? `: ${_uptime}` : ""}
+              </button>
+              <button type="button" onClick={() => void handleLoadDownloads()} disabled={_downloadsLoading} className="btn-ghost text-[11px] px-2 py-1 hover:bg-white/10">
+                {_downloadsLoading ? "Yükleniyor…" : "Yenile"}
+              </button>
+            </div>
+          </div>
+          {_downloads.length === 0 ? (
+            <p className="text-[11px] text-slate-500">Henüz liste yok — "Yenile"ye bas.</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {_downloads.map((d) => (
+                <li key={d.path} className="flex items-center gap-2 text-xs">
+                  <button type="button" onClick={() => void openFile(d.path)} className="min-w-0 flex-1 truncate text-left text-slate-200 hover:text-amber-300 hover:underline" title={d.path}>
+                    {d.name}
+                  </button>
+                  <span className="shrink-0 font-mono text-[10px] text-slate-500">{(d.size / 1024).toFixed(0)} KB</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
         {/* Bildirim */}
         <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
           <div className="mb-3 flex items-center gap-2">
@@ -1413,6 +1706,231 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
               >
                 Sistem Günlükleri
               </button>
+            </div>
+          </div>
+        </section>
+
+        {/* 6. E-posta (SMTP/IMAP) */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <MailIcon className="h-4 w-4 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">E-posta Gönder (SMTP)</h3>
+          </div>
+          <div className="space-y-3">
+            {/* Provider seçici */}
+            <div>
+              <label htmlFor="mail-provider" className="field-label">
+                Sağlayıcı
+              </label>
+              <select
+                id="mail-provider"
+                className="field-input"
+                value={_mailProvider}
+                onChange={(e) => handleMailProviderChange(e.target.value as MailProvider)}
+                disabled={_mailLoading}
+              >
+                {(Object.keys(MAIL_PROVIDERS) as MailProvider[]).map((id) => (
+                  <option key={id} value={id}>
+                    {MAIL_PROVIDERS[id].label}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1.5 text-xs text-slate-500">
+                Sağlayıcı seçince SMTP/IMAP ayarları otomatik doldurulur. "Özel" seçersen manuel gir.
+              </p>
+            </div>
+
+            {/* SMTP Ayarları */}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="mail-smtp-host" className="field-label">
+                  SMTP Host
+                </label>
+                <input
+                  id="mail-smtp-host"
+                  type="text"
+                  className="field-input font-mono text-xs"
+                  placeholder="smtp.gmail.com"
+                  value={_mailSmtpHost}
+                  onChange={(e) => _setMailSmtpHost(e.target.value)}
+                  disabled={_mailLoading || _mailProvider !== "custom"}
+                />
+              </div>
+              <div>
+                <label htmlFor="mail-smtp-port" className="field-label">
+                  SMTP Port
+                </label>
+                <input
+                  id="mail-smtp-port"
+                  type="number"
+                  className="field-input font-mono text-xs w-full"
+                  placeholder="587"
+                  value={_mailSmtpPort}
+                  onChange={(e) => _setMailSmtpPort(Number(e.target.value))}
+                  disabled={_mailLoading || _mailProvider !== "custom"}
+                />
+              </div>
+            </div>
+
+            {/* IMAP Ayarları */}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="mail-imap-host" className="field-label">
+                  IMAP Host
+                </label>
+                <input
+                  id="mail-imap-host"
+                  type="text"
+                  className="field-input font-mono text-xs"
+                  placeholder="imap.gmail.com"
+                  value={_mailImapHost}
+                  onChange={(e) => _setMailImapHost(e.target.value)}
+                  disabled={_mailLoading || _mailProvider !== "custom"}
+                />
+              </div>
+              <div>
+                <label htmlFor="mail-imap-port" className="field-label">
+                  IMAP Port
+                </label>
+                <input
+                  id="mail-imap-port"
+                  type="number"
+                  className="field-input font-mono text-xs w-full"
+                  placeholder="993"
+                  value={_mailImapPort}
+                  onChange={(e) => _setMailImapPort(Number(e.target.value))}
+                  disabled={_mailLoading || _mailProvider !== "custom"}
+                />
+              </div>
+            </div>
+
+            {/* Hesap Bilgileri */}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="mail-user" className="field-label">
+                  Kullanıcı (e-posta)
+                </label>
+                <input
+                  id="mail-user"
+                  type="email"
+                  className="field-input"
+                  placeholder="sen@gmail.com"
+                  value={_mailUser}
+                  onChange={(e) => _setMailUser(e.target.value)}
+                  disabled={_mailLoading}
+                />
+              </div>
+              <div>
+                <label htmlFor="mail-pass" className="field-label">
+                  Uygulama Şifresi
+                </label>
+                <input
+                  id="mail-pass"
+                  type="password"
+                  className="field-input font-mono text-xs"
+                  placeholder="16 haneli uygulama şifresi"
+                  value={_mailPass}
+                  onChange={(e) => _setMailPass(e.target.value)}
+                  disabled={_mailLoading}
+                  autoComplete="current-password"
+                />
+              </div>
+            </div>
+
+            {/* E-posta İçeriği */}
+            <div className="space-y-2">
+              <div>
+                <label htmlFor="mail-to" className="field-label">
+                  Alıcı (virgülle ayır)
+                </label>
+                <input
+                  id="mail-to"
+                  type="email"
+                  className="field-input"
+                  placeholder="alici@example.com, baska@example.com"
+                  value={_mailTo}
+                  onChange={(e) => _setMailTo(e.target.value)}
+                  disabled={_mailLoading}
+                />
+              </div>
+              <div>
+                <label htmlFor="mail-subject" className="field-label">
+                  Konu
+                </label>
+                <input
+                  id="mail-subject"
+                  type="text"
+                  className="field-input"
+                  placeholder="E-posta konusu"
+                  value={_mailSubject}
+                  onChange={(e) => _setMailSubject(e.target.value)}
+                  disabled={_mailLoading}
+                />
+              </div>
+              <div>
+                <label htmlFor="mail-body" className="field-label">
+                  İçerik
+                </label>
+                <textarea
+                  id="mail-body"
+                  className="field-input font-mono text-xs min-h-[80px] resize-y"
+                  placeholder="E-posta içeriği..."
+                  value={_mailBody}
+                  onChange={(e) => _setMailBody(e.target.value)}
+                  disabled={_mailLoading}
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleMailSend}
+              disabled={_mailLoading}
+              className="btn-signal text-xs px-4 py-2 w-full"
+            >
+              {_mailLoading ? "Gönderiliyor…" : "E-posta Gönder"}
+            </button>
+
+            {/* Gelen Kutusu (IMAP) */}
+            <div className="border-t border-white/[0.07] pt-3">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  className="field-input font-mono text-xs flex-1"
+                  placeholder="Klasör (INBOX)"
+                  value={_inboxFolder}
+                  onChange={(e) => _setInboxFolder(e.target.value)}
+                  disabled={_inboxLoading}
+                  aria-label="IMAP klasörü"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleInboxLoad()}
+                  disabled={_inboxLoading}
+                  className="btn-ghost text-xs px-3 py-2 rounded-lg border border-white/[0.1] hover:bg-white/10 shrink-0"
+                >
+                  {_inboxLoading ? "Yükleniyor…" : "Gelen Kutusunu Getir"}
+                </button>
+              </div>
+              {_inbox.length === 0 ? (
+                <p className="mt-2 text-[11px] text-slate-500">
+                  Yukarıdaki kullanıcı/şifre ile IMAP'e bağlanır, son 20 e-postayı listeler.
+                </p>
+              ) : (
+                <ul className="mt-2 space-y-2">
+                  {_inbox.map((m) => (
+                    <li key={m.uid} className="rounded-lg border border-white/[0.07] bg-ink-850 p-2.5">
+                      <div className="text-xs font-medium text-slate-100">{m.subject || "(konusuz)"}</div>
+                      <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                        {m.from} · {m.date}
+                      </div>
+                      {m.body_text && (
+                        <p className="mt-1.5 line-clamp-3 text-[11px] text-slate-400">{m.body_text}</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         </section>

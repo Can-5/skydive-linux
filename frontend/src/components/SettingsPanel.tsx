@@ -442,42 +442,57 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
               <p className="mt-1.5 text-xs text-slate-500">{PRESETS[preset].hint}</p>
             </div>
 
-            <div>
-              <label htmlFor="sp-base-url" className="field-label">
-                Base URL <span className="text-slate-500">(isteğe bağlı)</span>
-              </label>
-              <input
-                id="sp-base-url"
-                type="url"
-                className="field-input font-mono text-xs"
-                placeholder="Boş bırakırsan yerel Ollama: http://127.0.0.1:11434/v1"
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                disabled={busy}
-                autoComplete="off"
-                spellCheck={false}
-              />
-              <p className="mt-1.5 text-xs text-slate-500">
-                Boş bırakırsan PC'ndeki Ollama (127.0.0.1:11434) varsayılan olarak kullanılır; yalnızca model adını yazman yeterli.
+            {preset === "custom" && (
+              <div>
+                <label htmlFor="sp-base-url" className="field-label">
+                  Base URL <span className="text-slate-500">(isteğe bağlı)</span>
+                </label>
+                <input
+                  id="sp-base-url"
+                  type="url"
+                  className="field-input font-mono text-xs"
+                  placeholder="Örn: https://api.openai.com/v1"
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  disabled={busy}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <p className="mt-1.5 text-xs text-slate-500">
+                  Sadece "Özel" seçildiğinde gerekli. Diğer sağlayıcılar için otomatik dolur.
+                </p>
+              </div>
+            )}
+            {preset !== "custom" && (
+              <p className="text-xs text-emerald-400 flex items-center gap-1.5">
+                <CheckIcon className="h-3 w-3 shrink-0" />
+                Base URL otomatik ayarlandı: <code className="font-mono bg-white/5 px-1 rounded">{PRESETS[preset].baseUrl}</code>
+                <span className="text-slate-500">· Model:</span>
+                <code className="font-mono bg-white/5 px-1 rounded">{PRESETS[preset].model}</code>
               </p>
-            </div>
+            )}
 
-            <div>
-              <label htmlFor="sp-model" className="field-label">
-                Model
-              </label>
-              <input
-                id="sp-model"
-                type="text"
-                className="field-input font-mono text-xs"
-                placeholder="gpt-4o-mini veya llama3.1"
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                disabled={busy}
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </div>
+            {preset === "custom" && (
+              <div>
+                <label htmlFor="sp-model" className="field-label">
+                  Model
+                </label>
+                <input
+                  id="sp-model"
+                  type="text"
+                  className="field-input font-mono text-xs"
+                  placeholder="gpt-4o-mini veya llama3.1"
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  disabled={busy}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <p className="mt-1.5 text-xs text-slate-500">
+                  Sadece "Özel" seçildiğinde gerekli. Diğer sağlayıcılar için varsayılan model otomatik kullanılır.
+                </p>
+              </div>
+            )}
 
             <div>
               <label htmlFor="sp-api-key" className="field-label">
