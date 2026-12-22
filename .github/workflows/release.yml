@@ -371,7 +371,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-          pattern: *-packages
+          pattern: '*-packages'
           merge-multiple: true
 
       - name: Download iOS artifact
