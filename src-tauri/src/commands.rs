@@ -1978,7 +1978,7 @@ pub async fn display_resolutions() -> Result<DisplayResolutionsResponse, String>
         .unwrap_or_default();
 
     let mut resolutions: Vec<DisplayResolution> = Vec::new();
-    let mut current_display = "";
+    let mut current_display: String = String::new();
 
     for line in text.lines() {
         let trimmed = line.trim();
@@ -1986,11 +1986,11 @@ pub async fn display_resolutions() -> Result<DisplayResolutionsResponse, String>
             continue;
         }
         if trimmed.contains(" connected") {
-            current_display = trimmed.split_whitespace().next().unwrap_or("");
+            current_display = trimmed.split_whitespace().next().unwrap_or("").to_string();
             continue;
         }
         if trimmed.contains(" disconnected") {
-            current_display = "";
+            current_display = "".to_string();
             continue;
         }
         if trimmed.starts_with(' ') || trimmed.starts_with('\t') {

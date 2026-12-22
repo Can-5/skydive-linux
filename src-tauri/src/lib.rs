@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Manager, WebviewWindowBuilder, WebviewUrl};
 
 mod commands;
 mod isolated_agent;
@@ -127,6 +127,20 @@ pub fn run() {
                 // Notify frontend that sidecar connection status changed.
                 let _ = app_handle_for_connect.emit("sidecar-connected", serde_json::json!({}));
             });
+
+            // --- Dynamic Island penceresini otomatik aç (üst-ekran pills overlay) ---
+            let island = tauri::WebviewWindowBuilder::new(
+                app,
+                "dynamic-island",
+                WebviewUrl::App("/?island".into()),
+            )
+            .always_on_top(true)
+            .transparent(true)
+            .decorations(false)
+            .skip_taskbar(true)
+            .inner_size(460.0, 80.0)
+            .build()?;
+            let _ = island.show();
 
             Ok(())
         })
