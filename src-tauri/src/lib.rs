@@ -308,6 +308,8 @@ pub fn run() {
             timer_start,
             timer_stop,
             timer_create,
+        ])
+        .invoke_handler(tauri::generate_handler![
             mail_send,
             mail_list,
             // browser_tab_list, // TODO: webview bağımlılığı
