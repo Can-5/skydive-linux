@@ -3,6 +3,9 @@ import {
   captureScreen,
   chatWith,
   DEFAULT_BASE_URL,
+  getModelSettings,
+  saveModelSettings,
+  testModelConnection,
   executeCommand,
   installDnf,
   installFlatpak,
@@ -166,6 +169,46 @@ export default function ChatPanel({
   const [newMemberModel, setNewMemberModel] = useState("");
   const [newMemberBase, setNewMemberBase] = useState("");
   const [newMemberKey, setNewMemberKey] = useState("");
+
+  // Sohbet sırasında model değiştirme
+  const [chatModel, setChatModel] = useState("");
+  const [chatBaseUrl, setChatBaseUrl] = useState("");
+  const [modelOptions, setModelOptions] = useState<string[]>([]);
+  const [modelBusy, setModelBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const s = await getModelSettings();
+        if (!alive) return;
+        setChatModel(s.model);
+        setChatBaseUrl(s.base_url);
+        const t = await testModelConnection({ baseUrl: s.base_url });
+        if (alive && t.ok && t.models.length > 0) setModelOptions(t.models);
+      } catch {
+        /* model listesi alınamazsa mevcut modelle devam */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const handleChatModelChange = async (model: string) => {
+    if (!model || model === chatModel) return;
+    setChatModel(model);
+    setModelBusy(true);
+    try {
+      // apiKey verilmezse kayıtlı anahtar korunur (backend None davranışı)
+      await saveModelSettings({ baseUrl: chatBaseUrl, model });
+      notify?.(`Model değiştirildi: ${model}`);
+    } catch (err) {
+      notify?.(`Model kaydedilemedi: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setModelBusy(false);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -917,6 +960,28 @@ export default function ChatPanel({
               >
                 📷 Ekran görüntüsü al
               </button>
+              <label className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-slate-600">
+                Model
+                <select
+                  value={chatModel}
+                  onChange={(e) => void handleChatModelChange(e.target.value)}
+                  disabled={modelBusy || sending}
+                  title={modelOptions.length ? `${modelOptions.length} model arasından seç` : chatModel}
+                  className="max-w-[240px] rounded-full border border-amber-400/40 bg-amber-400/10 px-2.5 py-1.5 font-mono text-xs normal-case tracking-normal text-amber-200 transition hover:border-amber-400/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70 disabled:opacity-50"
+                >
+                  {chatModel && !modelOptions.includes(chatModel) && (
+                    <option value={chatModel}>{chatModel}</option>
+                  )}
+                  {modelOptions.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                  {modelOptions.length === 0 && chatModel === "" && (
+                    <option value="">Model yükleniyor…</option>
+                  )}
+                </select>
+              </label>
               <button
                 type="button"
                 onClick={() => {
