@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   systemPower,
   processList,
@@ -45,6 +45,10 @@ import {
   openUrl,
   listDownloads,
   getUptime,
+  captureScreen,
+  startScreenStream,
+  stopScreenStream,
+  onScreenFrame,
   type MailMessageItem,
   type DownloadItem,
   type InstallResult,
@@ -57,6 +61,7 @@ import {
   PowerOffIcon,
   RestartIcon,
   MonitorIcon,
+  CameraIcon,
   KeyboardIcon,
   MouseIcon,
   PlayIcon,
@@ -128,6 +133,16 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
   const [mouseY, setMouseY] = useState("");
   const [keyText, setKeyText] = useState("");
   const [keyPress, setKeyPress] = useState("");
+
+  /* Ekran Görüntüsü */
+  const [screenImage, setScreenImage] = useState<string | null>(null);
+  const [screenLoading, setScreenLoading] = useState(false);
+  const [screenError, setScreenError] = useState<string | null>(null);
+
+  /* Canlı Ekran Akışı */
+  const [screenStreamActive, setScreenStreamActive] = useState(false);
+  const [streamImage, setStreamImage] = useState<string | null>(null);
+  const [streamFps, setStreamFps] = useState(0);
   const [lastResult, setLastResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [resultExpires, setResultExpires] = useState(0);
 
@@ -573,6 +588,49 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const handleCaptureScreen = async () => {
+    setScreenLoading(true);
+    setScreenError(null);
+    try {
+      const res = await captureScreen();
+      setScreenImage(res.imageBase64 || null);
+      showResult(true, "Ekran görüntüsü alındı");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Ekran görüntüsü alınamadı";
+      setScreenError(msg);
+      showResult(false, msg);
+    } finally {
+      setScreenLoading(false);
+    }
+  };
+
+  const handleStartScreenStream = async () => {
+    if (screenStreamActive) return;
+    try {
+      const res = await startScreenStream({ quality: 70, fps: 5 });
+      if (res.success) {
+        setScreenStreamActive(true);
+        setStreamFps(res.fps);
+      } else {
+        showResult(false, res.error ?? "Akış başlatılamadı");
+      }
+    } catch (err) {
+      showResult(false, err instanceof Error ? err.message : "Akış hatası");
+    }
+  };
+
+  const handleStopScreenStream = async () => {
+    if (!screenStreamActive) return;
+    try {
+      await stopScreenStream();
+      setScreenStreamActive(false);
+      setStreamImage(null);
+      setStreamFps(0);
+    } catch (err) {
+      showResult(false, err instanceof Error ? err.message : "Akış durdurulamadı");
+    }
+  };
+
   const handleKeyboardType = async () => {
     if (!keyText.trim()) return;
     try {
@@ -691,6 +749,19 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
       setLoadingBrightness(false);
     }
   };
+
+  // Canlı ekran karelerini dinle
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    (async () => {
+      unlisten = await onScreenFrame((frame) => {
+        setStreamImage(frame.image_b64 || null);
+      });
+    })();
+    return () => {
+      unlisten?.();
+    };
+  }, []);
 
   return (
     <div
@@ -1303,6 +1374,83 @@ export default function PCControlPanel({ onClose }: { onClose: () => void }) {
             </div>
           </div>
         </section>
+
+        {/* Ekran Yakalama */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <CameraIcon className="h-3.5 w-3.5 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">Ekran Yakalama</h3>
+          </div>
+          <p className="mb-3 text-xs text-slate-500">
+            Python sidecar ile masaüstü ekran görüntüsü alınır.
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCaptureScreen()}
+              disabled={screenLoading}
+              className="btn-signal text-xs px-3"
+            >
+              {screenLoading ? "Alınıyor…" : "Ekranı Yakala"}
+            </button>
+          </div>
+          {screenError && (
+            <p className="mt-2 text-[11px] text-red-400">{screenError}</p>
+          )}
+          {screenImage && (
+            <div className="mt-3 rounded-lg border border-white/[0.1] bg-ink-850 overflow-hidden max-w-[400px] max-h-[240px] flex items-center justify-center">
+              <img
+                src={`data:image/png;base64,${screenImage}`}
+                alt="Ekran"
+                className="max-w-full max-h-full object-contain"
+              />
+            </div>
+          )}
+        </section>
+
+        {/* Canlı Ekran Akışı */}
+        <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <MonitorIcon className="h-3.5 w-3.5 text-signal shrink-0" />
+            <h3 className="font-bold text-sm tracking-tight text-white">Canlı Ekran</h3>
+          </div>
+          <p className="mb-2 text-xs text-slate-500">
+            Gerçek zamanlı ekran akışı (yaklaşık {streamFps} fps). grim gerekli.
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void handleStartScreenStream()}
+              disabled={screenStreamActive}
+              className={`flex-1 btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] ${screenStreamActive ? "bg-amber-400/20 text-amber-200 border-amber-400/40" : "hover:bg-white/10"}`}
+            >
+              {screenStreamActive ? "Akışta…" : "Akışı Başlat"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleStopScreenStream()}
+              disabled={!screenStreamActive}
+              className="flex-1 btn-ghost text-xs py-2 rounded-lg border border-white/[0.1] hover:bg-white/10"
+            >
+              Durdur
+            </button>
+          </div>
+          {streamImage && (
+            <div className="mt-2 rounded-lg border border-white/[0.1] bg-ink-850 overflow-hidden max-w-[400px] max-h-[240px] flex items-center justify-center">
+              <img
+                src={`data:image/jpeg;base64,${streamImage}`}
+                alt="Canlı ekran"
+                className="max-w-full max-h-full object-contain"
+              />
+            </div>
+          )}
+          {!streamImage && !screenStreamActive && (
+            <p className="mt-2 text-[11px] text-slate-500">
+              "Akışı Başlat" ile canlı ekranı görebilirsiniz.
+            </p>
+          )}
+        </section>
+
         {/* WiFi */}
         <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
           <div className="mb-3 flex items-center gap-2">

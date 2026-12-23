@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Emitter, State};
@@ -2861,6 +2862,8 @@ pub async fn bot_stop() -> Result<BotActionResponse, String> {
 
 lazy_static::lazy_static! {
     static ref MCP_SERVERS: Mutex<HashMap<String, McpServerConfig>> = Mutex::new(HashMap::new());
+    static ref SCREEN_STREAM_HANDLE: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+    static ref SCREEN_STREAM_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -3617,6 +3620,95 @@ pub async fn mail_list(req: MailListRequest) -> Result<MailListResponse, String>
     }
     let total = mails.len() as u32;
     Ok(MailListResponse { messages: mails, total })
+}
+
+// --- Canlı ekran akışı (sidecar üzerinden sürekli kare akışı) ---
+
+#[derive(Debug, Deserialize)]
+pub struct StartScreenStreamRequest {
+    pub quality: Option<u32>,
+    pub fps: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StartScreenStreamResponse {
+    pub success: bool,
+    pub error: Option<String>,
+    pub fps: u32,
+}
+
+#[tauri::command]
+pub async fn start_screen_stream(
+    app: tauri::AppHandle,
+    sidecar_bridge: State<'_, Arc<SidecarWsBridge>>,
+    req: StartScreenStreamRequest,
+) -> Result<StartScreenStreamResponse, String> {
+    if SCREEN_STREAM_RUNNING.load(Ordering::SeqCst) {
+        return Ok(StartScreenStreamResponse {
+            success: false,
+            error: Some("Ekran akışı zaten çalışıyor".to_string()),
+            fps: req.fps.unwrap_or(5),
+        });
+    }
+
+    let quality = req.quality.unwrap_or(70).clamp(1, 100);
+    let fps = req.fps.unwrap_or(5).clamp(1, 30);
+    let interval_ms = 1000u64 / fps as u64;
+
+    let bridge = sidecar_bridge.inner().clone();
+    let app_clone = app.clone();
+    SCREEN_STREAM_RUNNING.store(true, Ordering::SeqCst);
+
+    let handle = tokio::spawn(async move {
+        while SCREEN_STREAM_RUNNING.load(Ordering::SeqCst) {
+            let message = SidecarMessage {
+                action: "capture_screen".to_string(),
+                payload: serde_json::json!({"quality": quality}),
+                request_id: None,
+            };
+            match bridge.send_and_wait(message, 3).await {
+                Ok(response) => {
+                    if response.success {
+                        if let Some(data) = response.data {
+                            if let Some(img_b64) = data.get("image_b64").and_then(|v| v.as_str()) {
+                                let _ = app_clone.emit(
+                                    "screen_frame",
+                                    serde_json::json!({
+                                        "image_b64": img_b64,
+                                        "ts": std::time::SystemTime::now()
+                                            .duration_since(std::time::UNIX_EPOCH)
+                                            .unwrap_or_default()
+                                            .as_millis(),
+                                    }),
+                                );
+                            }
+                        }
+                    }
+                }
+                Err(_) => {}
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(interval_ms)).await;
+        }
+        SCREEN_STREAM_RUNNING.store(false, Ordering::SeqCst);
+    });
+
+    SCREEN_STREAM_HANDLE.lock().unwrap().replace(handle);
+
+    Ok(StartScreenStreamResponse {
+        success: true,
+        error: None,
+        fps,
+    })
+}
+
+#[tauri::command]
+pub async fn stop_screen_stream() -> Result<StartScreenStreamResponse, String> {
+    SCREEN_STREAM_RUNNING.store(false, Ordering::SeqCst);
+    Ok(StartScreenStreamResponse {
+        success: true,
+        error: None,
+        fps: 0,
+    })
 }
 
 // --- Hızlı erişim: URL aç, İndirilenler, çalışma süresi ---

@@ -1438,6 +1438,43 @@ export async function getUptime(): Promise<UptimeInfo> {
   return invoke<UptimeInfo>("get_uptime");
 }
 
+/** Canlı ekran akışı başlatır. Rust tarafı her karede "screen_frame" event'i yayınlar. */
+export interface StartScreenStreamRequest {
+  quality?: number;
+  fps?: number;
+}
+
+export interface StartScreenStreamResponse {
+  success: boolean;
+  error?: string;
+  fps: number;
+}
+
+export async function startScreenStream(
+  req?: StartScreenStreamRequest
+): Promise<StartScreenStreamResponse> {
+  return invoke<StartScreenStreamResponse>("start_screen_stream", { req: req ?? {} });
+}
+
+export async function stopScreenStream(): Promise<StartScreenStreamResponse> {
+  return invoke<StartScreenStreamResponse>("stop_screen_stream");
+}
+
+/** Canlı ekran karelerine abone olur. */
+export interface ScreenFrame {
+  image_b64: string;
+  ts: number;
+}
+
+export async function onScreenFrame(
+  handler: (frame: ScreenFrame) => void
+): Promise<() => void> {
+  const unlisten = await listen<ScreenFrame>("screen_frame", (e: Event<ScreenFrame>) =>
+    handler(e.payload)
+  );
+  return unlisten;
+}
+
 export interface MailSendRequest {
   config: MailConfig;
   to: string[];

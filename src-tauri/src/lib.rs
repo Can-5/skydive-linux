@@ -310,6 +310,8 @@ pub fn run() {
             timer_create,
             mail_send,
             mail_list,
+            start_screen_stream,
+            stop_screen_stream,
             open_url,
             list_downloads,
             get_uptime,
