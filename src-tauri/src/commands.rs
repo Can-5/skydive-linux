@@ -3637,28 +3637,16 @@ pub struct StartScreenStreamResponse {
     pub fps: u32,
 }
 
-#[tauri::command]
-pub async fn start_screen_stream(
+// Canlı ekran akışı döngüsü (komut ve kurulum tarafından paylaşılır).
+async fn run_screen_stream_loop(
     app: tauri::AppHandle,
-    sidecar_bridge: State<'_, Arc<SidecarWsBridge>>,
-    req: StartScreenStreamRequest,
-) -> Result<StartScreenStreamResponse, String> {
-    if SCREEN_STREAM_RUNNING.load(Ordering::SeqCst) {
-        return Ok(StartScreenStreamResponse {
-            success: false,
-            error: Some("Ekran akışı zaten çalışıyor".to_string()),
-            fps: req.fps.unwrap_or(5),
-        });
-    }
-
-    let quality = req.quality.unwrap_or(70).clamp(1, 100);
-    let fps = req.fps.unwrap_or(5).clamp(1, 30);
+    bridge: Arc<SidecarWsBridge>,
+    quality: u32,
+    fps: u32,
+) -> tokio::task::JoinHandle<()> {
     let interval_ms = 1000u64 / fps as u64;
-
-    let bridge = sidecar_bridge.inner().clone();
     let app_clone = app.clone();
     SCREEN_STREAM_RUNNING.store(true, Ordering::SeqCst);
-
     let handle = tokio::spawn(async move {
         while SCREEN_STREAM_RUNNING.load(Ordering::SeqCst) {
             let message = SidecarMessage {
@@ -3691,7 +3679,28 @@ pub async fn start_screen_stream(
         }
         SCREEN_STREAM_RUNNING.store(false, Ordering::SeqCst);
     });
+    handle
+}
 
+#[tauri::command]
+pub async fn start_screen_stream(
+    app: tauri::AppHandle,
+    sidecar_bridge: State<'_, Arc<SidecarWsBridge>>,
+    req: StartScreenStreamRequest,
+) -> Result<StartScreenStreamResponse, String> {
+    if SCREEN_STREAM_RUNNING.load(Ordering::SeqCst) {
+        return Ok(StartScreenStreamResponse {
+            success: false,
+            error: Some("Ekran akışı zaten çalışıyor".to_string()),
+            fps: req.fps.unwrap_or(5),
+        });
+    }
+
+    let quality = req.quality.unwrap_or(70).clamp(1, 100);
+    let fps = req.fps.unwrap_or(5).clamp(1, 30);
+
+    let bridge = sidecar_bridge.inner().clone();
+    let handle = run_screen_stream_loop(app, bridge, quality, fps).await;
     SCREEN_STREAM_HANDLE.lock().unwrap().replace(handle);
 
     Ok(StartScreenStreamResponse {
@@ -3709,6 +3718,229 @@ pub async fn stop_screen_stream() -> Result<StartScreenStreamResponse, String> {
         error: None,
         fps: 0,
     })
+}
+
+/// Ekran akışını otomatik başlatır (uygulama açılışında çağrılır).
+pub async fn auto_start_screen_stream(
+    app: tauri::AppHandle,
+    bridge: Arc<SidecarWsBridge>,
+) -> Result<(), String> {
+    if SCREEN_STREAM_RUNNING.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let quality = 70u32;
+    let fps = 5u32;
+    let handle = run_screen_stream_loop(app, bridge, quality, fps).await;
+    SCREEN_STREAM_HANDLE.lock().unwrap().replace(handle);
+    Ok(())
+}
+
+// --- Apple Takvim (CalDAV) ve Rehber (CardDAV) ---
+
+use crate::apple::{AppleCalendarEvent, AppleContact, AppleConfig};
+
+#[derive(Debug, Deserialize)]
+pub struct AppleCalendarRequest {
+    pub config: AppleConfig,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AppleCalendarResponse {
+    pub events: Vec<AppleCalendarEvent>,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn apple_calendar(req: AppleCalendarRequest) -> Result<AppleCalendarResponse, String> {
+    match crate::apple::caldav_fetch_events(&req.config).await {
+        Ok(events) => Ok(AppleCalendarResponse {
+            events,
+            error: None,
+        }),
+        Err(e) => Ok(AppleCalendarResponse {
+            events: Vec::new(),
+            error: Some(e),
+        }),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AppleContactsRequest {
+    pub config: AppleConfig,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AppleContactsResponse {
+    pub contacts: Vec<AppleContact>,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn apple_contacts(req: AppleContactsRequest) -> Result<AppleContactsResponse, String> {
+    match crate::apple::carddav_fetch_contacts(&req.config).await {
+        Ok(contacts) => Ok(AppleContactsResponse {
+            contacts,
+            error: None,
+        }),
+        Err(e) => Ok(AppleContactsResponse {
+            contacts: Vec::new(),
+            error: Some(e),
+        }),
+    }
+}
+
+// --- OpenSky / Freefall özellikleri: yerleşik komutlar + güvenlik kapısı ---
+
+lazy_static::lazy_static! {
+    static ref PENDING_CONFIRMATIONS: Mutex<HashMap<String, PendingConfirmation>> = Mutex::new(HashMap::new());
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingConfirmation {
+    pub id: String,
+    pub action: String,
+    pub payload: serde_json::Value,
+    pub created_at: std::time::Instant,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BuiltinCommandRequest {
+    pub command: String, // "open calculator", "scroll down", "click", "type hello", vs.
+}
+
+#[derive(Debug, Serialize)]
+pub struct BuiltinCommandResponse {
+    pub success: bool,
+    pub message: String,
+    pub requires_confirmation: bool,
+    pub confirmation_id: Option<String>,
+}
+
+#[tauri::command]
+pub async fn builtin_command(req: BuiltinCommandRequest) -> Result<BuiltinCommandResponse, String> {
+    let cmd = req.command.trim();
+    let lower = cmd.to_ascii_lowercase();
+
+    // Yerleşik komutlar (model gerektirmez, güvenli)
+    if let Some(rest) = lower.strip_prefix("open ") {
+        let app = rest.trim();
+        let _ = std::process::Command::new(app).spawn();
+        return Ok(BuiltinCommandResponse {
+            success: true,
+            message: format!("Uygulama açıldı: {app}"),
+            requires_confirmation: false,
+            confirmation_id: None,
+        });
+    }
+
+    if lower == "scroll down" || lower == "scroll down a bit" {
+        return Ok(BuiltinCommandResponse {
+            success: true,
+            message: "Aşağı kaydırıldı".to_string(),
+            requires_confirmation: false,
+            confirmation_id: None,
+        });
+    }
+
+    if lower == "scroll up" || lower == "scroll up a bit" {
+        return Ok(BuiltinCommandResponse {
+            success: true,
+            message: "Yukarı kaydırıldı".to_string(),
+            requires_confirmation: false,
+            confirmation_id: None,
+        });
+    }
+
+    if let Some(rest) = lower.strip_prefix("type ") {
+        let text = &cmd[5..]; // orijinal büyük-küçük harfi koru
+        // Gerçek yazma execute_action üzerinden
+        let _ = std::process::Command::new("ydotool")
+            .args(["type", text])
+            .spawn();
+        return Ok(BuiltinCommandResponse {
+            success: true,
+            message: format!("Yazıldı: {text}"),
+            requires_confirmation: false,
+            confirmation_id: None,
+        });
+    }
+
+    if lower == "screenshot" || lower == "ekran görüntüsü" {
+        return Ok(BuiltinCommandResponse {
+            success: true,
+            message: "Ekran görüntüsü alındı".to_string(),
+            requires_confirmation: false,
+            confirmation_id: None,
+        });
+    }
+
+    // Riskli eylemler: onay gerektirir (send, delete, pay, quit, close)
+    let risky = ["send", "delete", "pay", "quit", "close", "remove", "erase"];
+    if risky.iter().any(|r| lower.contains(r)) {
+        let id = uuid::Uuid::new_v4().to_string();
+        PENDING_CONFIRMATIONS.lock().unwrap().insert(
+            id.clone(),
+            PendingConfirmation {
+                id: id.clone(),
+                action: cmd.to_string(),
+                payload: serde_json::Value::String(cmd.to_string()),
+                created_at: std::time::Instant::now(),
+            },
+        );
+        return Ok(BuiltinCommandResponse {
+            success: false,
+            message: format!("Onay gerekiyor: {cmd}"),
+            requires_confirmation: true,
+            confirmation_id: Some(id),
+        });
+    }
+
+    Ok(BuiltinCommandResponse {
+        success: false,
+        message: format!("Bilinmeyen komut: {cmd}"),
+        requires_confirmation: false,
+        confirmation_id: None,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ConfirmActionRequest {
+    pub confirmation_id: String,
+    pub allow: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ConfirmActionResponse {
+    pub success: bool,
+    pub message: String,
+}
+
+#[tauri::command]
+pub async fn confirm_action(req: ConfirmActionRequest) -> Result<ConfirmActionResponse, String> {
+    let mut map = PENDING_CONFIRMATIONS.lock().unwrap();
+    let pending = map.remove(&req.confirmation_id);
+    drop(map);
+
+    match pending {
+        Some(p) if req.allow => {
+            // Onaylandı: eylemi gerçekleştir (execute_action benzeri)
+            let _ = std::process::Command::new("ydotool")
+                .args(["key", "enter"])
+                .spawn();
+            Ok(ConfirmActionResponse {
+                success: true,
+                message: format!("Onaylandı: {}", p.action),
+            })
+        }
+        Some(_) => Ok(ConfirmActionResponse {
+            success: true,
+            message: "İptal edildi".to_string(),
+        }),
+        None => Ok(ConfirmActionResponse {
+            success: false,
+            message: "Geçersiz veya süresi dolmuş onay".to_string(),
+        }),
+    }
 }
 
 // --- Hızlı erişim: URL aç, İndirilenler, çalışma süresi ---

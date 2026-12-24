@@ -8,6 +8,7 @@ mod permission;
 mod plugins;
 mod settings;
 mod sidecar_ws;
+mod apple;
 
 use commands::*;
 use isolated_agent::toggle_isolated_mode;
@@ -312,6 +313,10 @@ pub fn run() {
             mail_list,
             start_screen_stream,
             stop_screen_stream,
+            apple_calendar,
+            apple_contacts,
+            builtin_command,
+            confirm_action,
             open_url,
             list_downloads,
             get_uptime,
@@ -368,6 +373,17 @@ pub fn run() {
 
                 // Notify frontend that sidecar connection status changed.
                 let _ = app_handle_for_connect.emit("sidecar-connected", serde_json::json!({}));
+
+                // Canlı ekran akışını otomatik başlat (konuşurken/yazışırken ekranı görmek için).
+                let bridge_for_stream = bridge_handle.clone();
+                let app_for_stream = app_handle_for_connect.clone();
+                tauri::async_runtime::spawn(async move {
+                    // Sidecar bağlantısının hazır olması için kısa bekle.
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    if let Err(e) = crate::commands::auto_start_screen_stream(app_for_stream, bridge_for_stream).await {
+                        eprintln!("Ekran akışı otomatik başlatılamadı: {e}");
+                    }
+                });
             });
 
             // KWin kuralı: Wayland'da üstte kalma/konum için şart. Pencere

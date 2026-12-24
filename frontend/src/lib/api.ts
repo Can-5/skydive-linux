@@ -1475,6 +1475,84 @@ export async function onScreenFrame(
   return unlisten;
 }
 
+// --- Apple Takvim ve Rehber (iCloud CalDAV/CardDAV) ---
+
+export interface AppleConfig {
+  appleId: string;
+  appPassword: string;
+  service: "calendar" | "contacts";
+}
+
+export interface AppleCalendarEvent {
+  id: string;
+  title: string;
+  start: string;
+  end: string;
+  location?: string;
+  calendar: string;
+}
+
+export interface AppleCalendarResponse {
+  events: AppleCalendarEvent[];
+  error?: string;
+}
+
+export async function appleCalendar(config: AppleConfig): Promise<AppleCalendarResponse> {
+  return invoke<AppleCalendarResponse>("apple_calendar", { req: { config } });
+}
+
+export interface AppleContact {
+  id: string;
+  firstName: string;
+  lastName: string;
+  emails: string[];
+  phones: string[];
+}
+
+export interface AppleContactsResponse {
+  contacts: AppleContact[];
+  error?: string;
+}
+
+export async function appleContacts(config: AppleConfig): Promise<AppleContactsResponse> {
+  return invoke<AppleContactsResponse>("apple_contacts", { req: { config } });
+}
+
+// --- OpenSky / Freefall: yerleşik komutlar + güvenlik kapısı ---
+
+export interface BuiltinCommandRequest {
+  command: string;
+}
+
+export interface BuiltinCommandResponse {
+  success: boolean;
+  message: string;
+  requiresConfirmation: boolean;
+  confirmationId?: string;
+}
+
+export async function builtinCommand(
+  req: BuiltinCommandRequest
+): Promise<BuiltinCommandResponse> {
+  return invoke<BuiltinCommandResponse>("builtin_command", { req });
+}
+
+export interface ConfirmActionRequest {
+  confirmationId: string;
+  allow: boolean;
+}
+
+export interface ConfirmActionResponse {
+  success: boolean;
+  message: string;
+}
+
+export async function confirmAction(
+  req: ConfirmActionRequest
+): Promise<ConfirmActionResponse> {
+  return invoke<ConfirmActionResponse>("confirm_action", { req });
+}
+
 export interface MailSendRequest {
   config: MailConfig;
   to: string[];

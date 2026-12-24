@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  appleCalendar,
+  appleContacts,
   captureScreen,
   chatWith,
   DEFAULT_BASE_URL,
   getModelSettings,
   saveModelSettings,
   testModelConnection,
+  type AppleCalendarEvent,
+  type AppleContact,
+  type AppleConfig,
   executeCommand,
   installDnf,
   installFlatpak,
@@ -19,7 +24,9 @@ import {
   type SendMessageResponse,
 } from "../lib/api";
 import {
+  CalendarIcon,
   CheckIcon,
+  ContactsIcon,
   CopyIcon,
   DiveMark,
   DownloadIcon,
@@ -175,6 +182,43 @@ export default function ChatPanel({
   const [chatBaseUrl, setChatBaseUrl] = useState("");
   const [modelOptions, setModelOptions] = useState<string[]>([]);
   const [modelBusy, setModelBusy] = useState(false);
+
+  // Apple Takvim ve Rehber (iCloud CalDAV/CardDAV)
+  const [appleConfig, setAppleConfig] = useState<AppleConfig | null>(null);
+  const [newAppleId, setNewAppleId] = useState("");
+  const [newAppPassword, setNewAppPassword] = useState("");
+  const [appleEvents, setAppleEvents] = useState<AppleCalendarEvent[]>([]);
+  const [appleContactsList, setAppleContactsList] = useState<AppleContact[]>([]);
+  const [appleLoading, setAppleLoading] = useState(false);
+  const [appleError, setAppleError] = useState<string | null>(null);
+
+  const loadAppleCalendar = async () => {
+    if (!appleConfig) return;
+    setAppleLoading(true);
+    try {
+      const res = await appleCalendar(appleConfig);
+      if (res.error) setAppleError(res.error);
+      else setAppleEvents(res.events);
+    } catch (err) {
+      setAppleError(err instanceof Error ? err.message : "Takvim hatası");
+    } finally {
+      setAppleLoading(false);
+    }
+  };
+
+  const loadAppleContacts = async () => {
+    if (!appleConfig) return;
+    setAppleLoading(true);
+    try {
+      const res = await appleContacts(appleConfig);
+      if (res.error) setAppleError(res.error);
+      else setAppleContactsList(res.contacts);
+    } catch (err) {
+      setAppleError(err instanceof Error ? err.message : "Rehber hatası");
+    } finally {
+      setAppleLoading(false);
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -941,6 +985,115 @@ export default function ChatPanel({
                 );
               })}
               <div ref={messagesEndRef} />
+              {/* Apple Takvim ve Rehber — konuşma sırasında görünür */}
+              {appleConfig && (
+                <section className="rounded-xl border border-white/[0.07] bg-ink-900 p-4">
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <CalendarIcon className="h-4 w-4 text-signal shrink-0" />
+                      <ContactsIcon className="h-4 w-4 text-pink-400 shrink-0" />
+                      <h3 className="font-bold text-sm tracking-tight text-white">Apple Takvim &amp; Rehber</h3>
+                    </div>
+                    {appleLoading ? (
+                      <span className="text-[10px] text-slate-500">Yükleniyor…</span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => { void loadAppleCalendar(); void loadAppleContacts(); }}
+                        className="btn-ghost text-[11px] px-2 py-1 hover:bg-white/10"
+                      >
+                        Yenile
+                      </button>
+                    )}
+                  </div>
+                  {appleError && (
+                    <p className="mb-2 text-[11px] text-red-400">{appleError}</p>
+                  )}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <h4 className="text-[11px] font-medium text-slate-400 mb-1.5 uppercase">Yaklaşan Etkinlikler</h4>
+                      {appleEvents.length === 0 ? (
+                        <p className="text-[11px] text-slate-500">Henüz etkinlik yok.</p>
+                      ) : (
+                        <ul className="space-y-1.5">
+                          {appleEvents.slice(0, 8).map((e) => (
+                            <li key={e.id} className="rounded-lg border border-white/[0.07] bg-ink-850 p-2">
+                              <div className="text-xs font-medium text-amber-300">{e.title}</div>
+                              <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                                {e.start} · {e.location || ""}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                    <div>
+                      <h4 className="text-[11px] font-medium text-slate-400 mb-1.5 uppercase">Rehber</h4>
+                      {appleContactsList.length === 0 ? (
+                        <p className="text-[11px] text-slate-500">Henüz kişi yok.</p>
+                      ) : (
+                        <ul className="space-y-1.5">
+                          {appleContactsList.slice(0, 8).map((c) => (
+                            <li key={c.id} className="rounded-lg border border-white/[0.07] bg-ink-850 p-2">
+                              <div className="text-xs font-medium text-pink-300">
+                                {c.firstName} {c.lastName}
+                              </div>
+                              <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                                {c.emails[0] || ""} {c.phones[0] || ""}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                  {!appleConfig && (
+                    <div className="mt-3 space-y-2">
+                      <input
+                        type="text"
+                        placeholder="Apple ID (ör. isim@icloud.com)"
+                        value={newAppleId}
+                        onChange={(e) => setNewAppleId(e.target.value)}
+                        className="w-full rounded-lg border border-white/[0.1] bg-ink-850 px-2.5 py-2 font-mono text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
+                      />
+                      <input
+                        type="password"
+                        placeholder="Uygulama özel şifresi"
+                        value={newAppPassword}
+                        onChange={(e) => setNewAppPassword(e.target.value)}
+                        className="w-full rounded-lg border border-white/[0.1] bg-ink-850 px-2.5 py-2 font-mono text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newAppleId.trim() || !newAppPassword.trim()) return;
+                          setAppleConfig({
+                            appleId: newAppleId.trim(),
+                            appPassword: newAppPassword.trim(),
+                            service: "calendar",
+                          });
+                          setNewAppleId("");
+                          setNewAppPassword("");
+                          void loadAppleCalendar();
+                          void loadAppleContacts();
+                        }}
+                        className="btn-signal text-xs px-3 py-1.5 w-full"
+                      >
+                        Kaydet ve Yükle
+                      </button>
+                      <p className="text-[10px] text-slate-500">
+                        Uygulama özel şifresi: appleid.apple.com → Güvenlik → Uygulama şifreleri
+                      </p>
+                    </div>
+                  )}
+                  {appleConfig && (
+                    <p className="mt-2 text-[10px] text-slate-500">
+                      Yapılandırıldı: {appleConfig.appleId} · Değiştirmek için sayfayı yenileyin.
+                    </p>
+                  )}
+                </section>
+              )}
+
             </div>
           )}
         </div>
